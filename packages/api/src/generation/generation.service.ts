@@ -9,6 +9,7 @@ import { PaginationHelper } from '../common/pagination.helper';
 import { readFile, writeFile, mkdir, unlink } from 'fs/promises';
 import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import sharp from 'sharp';
 import { UPLOAD_ROOT } from '../common/upload-path';
 
 const parseGenerationOptions = (value?: string | null): Record<string, any> | null => {
@@ -595,7 +596,10 @@ export class GenerationService implements OnModuleInit {
     role = 'generated_canvas',
   ) {
     const filename = `${uuidv4()}.png`;
-    const buffer = Buffer.from(base64, 'base64');
+    const rawBuffer = Buffer.from(base64, 'base64');
+    const buffer = role === 'three_view'
+      ? await this.normalizeThreeViewImage(rawBuffer)
+      : rawBuffer;
 
     let relativePath: string;
     if (styleProjectId) {
@@ -637,6 +641,35 @@ export class GenerationService implements OnModuleInit {
     }
 
     return image;
+  }
+
+  private async normalizeThreeViewImage(buffer: Buffer): Promise<Buffer> {
+    const targetWidth = 1024;
+    const targetHeight = 576;
+
+    try {
+      return await sharp(buffer, { failOn: 'none' })
+        .rotate()
+        .flatten({ background: '#ffffff' })
+        .trim({ background: '#ffffff', threshold: 12 })
+        .resize(targetWidth, targetHeight, {
+          fit: 'contain',
+          background: '#ffffff',
+          withoutEnlargement: false,
+        })
+        .extend({
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+          background: '#ffffff',
+        })
+        .png()
+        .toBuffer();
+    } catch (error: any) {
+      this.logger.warn(`Three-view image normalization failed, saving provider output directly: ${error.message}`);
+      return buffer;
+    }
   }
 
   /**
