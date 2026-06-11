@@ -38,11 +38,12 @@ export class PromptBuilderService {
 
   private readonly THREE_VIEW_OUTPUT_CONSTRAINTS = `Requirements:
 1. Generate one wide horizontal technical presentation image.
-2. Image aspect ratio must be 16:9 (width:height), suitable for a three-column front/side/back sheet.
+2. Image aspect ratio must be 16:9 (width:height), landscape orientation, suitable for a three-column front/side/back sheet.
 3. Use a clean white or very light studio background.
 4. Keep the garment views aligned, evenly spaced, and consistent in scale.
 5. High detail, clearly showing fabric texture, construction lines, trims, and sewing craftsmanship.
-6. Do not add any visible option titles, captions, labels, numbers, annotations, UI text, logos, watermarks, or explanatory words inside the image. If text is needed for the app, it will be rendered by the frontend outside the image.`;
+6. Do not generate a vertical portrait canvas, square canvas, or e-commerce product card.
+7. Do not add any visible option titles, captions, labels, numbers, annotations, UI text, logos, watermarks, or explanatory words inside the image. If text is needed for the app, it will be rendered by the frontend outside the image.`;
 
   build(options: PromptOptions): string {
     const baseDescription = this.buildBaseDescription(options.analysis);
@@ -379,30 +380,32 @@ ${options.requirements ? `Extra user requirements: ${options.requirements}` : ''
     const requirements = options.requirements || '';
     if (requirements.includes('只生成一张彩色') || requirements.includes('不要生成 CAD')) {
       return `Create ONE professional full-color garment style three-view sheet from the reference design.
-Generate a clean single image with three evenly spaced views: front view, side view, back view.
+Generate a clean single LANDSCAPE 16:9 image with three evenly spaced horizontal columns: front view, side view, back view.
 
 Keep the same garment identity, material, color, print placement, trims, pockets, seams, closures, proportions, and construction logic across all views.
 Show the complete garment appearance, silhouette, color matching, print/pattern, fabric texture, styling proportion, and key design details.
 Use a clean white or very light studio background. Keep the three views aligned, consistent in scale, and suitable for a Tech Pack style presentation.
 Do not create CAD flats or black-and-white line art.
+Do not generate a vertical product photo. The canvas must be wide 16:9.
 Do not add visible text, labels, numbers, arrows, measurement callouts, logos, UI marks, or captions inside the image.
 Extra user requirements: ${requirements}`;
     }
 
     if (requirements.includes('只生成一张专业黑白 CAD') || requirements.includes('professional technical flat')) {
       return `Create ONE professional black-and-white CAD technical flat sheet from the reference garment design.
-Generate a clean single image with three evenly spaced orthographic technical flat views: front view, side view, back view.
+Generate a clean single LANDSCAPE 16:9 image with three evenly spaced horizontal columns: front view, side view, back view.
 
 The image must look like a factory-ready garment technical drawing: white background, crisp black vector-like linework, no model body, no mannequin, no color, no shadows, no perspective distortion, consistent line weight, accurate front/side/back proportions, and clear garment symmetry.
 Show all visible manufacturing details: structure lines, panel joins, darts, pleats, gathers, pocket placements, closures, plackets, zippers, buttons, trims, topstitching, seam lines, openings, cuffs, waistband, hem, drawstrings, hardware, and visible construction details.
 Keep the CAD drawing clean, professional, and suitable for pattern/sample-room communication.
 Do not create color renders or lifestyle images.
+Do not generate a vertical product photo. The canvas must be wide 16:9.
 Do not add visible text, labels, numbers, arrows, measurement callouts, logos, UI marks, or captions inside the image.
 Extra user requirements: ${requirements}`;
     }
 
     return `Create a professional garment Tech Pack view sheet from the reference design.
-Generate ONE clean canvas with two clearly separated horizontal panels and three columns in each panel:
+Generate ONE clean LANDSCAPE 16:9 canvas with two clearly separated horizontal panels and three columns in each panel:
 - Top half panel: full-color rendered style views: front view, side view, back view.
 - Bottom half panel: professional black-and-white CAD technical flats: front view, side view, back view.
 
@@ -412,6 +415,7 @@ The CAD panel must look like a factory-ready technical flat sketch: strict ortho
 Keep a generous blank gap between the color panel and the CAD panel so the frontend can crop them into separate images.
 Do not add visible text, labels, numbers, arrows, measurement callouts, logos, UI marks, or captions inside the image. The frontend will render labels outside the image.
 Use clear spacing between all six views and keep the sheet professional for factory sampling discussion.
+Do not generate a vertical product photo. The canvas must be wide 16:9.
 ${options.requirements ? `Extra user requirements: ${options.requirements}` : ''}`;
   }
 

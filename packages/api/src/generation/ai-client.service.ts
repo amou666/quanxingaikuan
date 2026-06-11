@@ -613,13 +613,6 @@ Return this JSON structure in Simplified Chinese:
       const config = await this.resolveActiveConfig('image');
       this.assertApiKey(config, 'Image generation');
 
-      if (config.provider === 'toapis') {
-        return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config, {
-          size,
-          aspectRatio,
-        });
-      }
-
       // Try images/generations endpoint first
       const response = await this.fetchWithTimeout(config.endpoint, {
         method: 'POST',
