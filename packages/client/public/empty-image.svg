@@ -1,0 +1,12 @@
+<svg width="320" height="426" viewBox="0 0 320 426" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="320" height="426" rx="18" fill="#F1F5F9"/>
+  <rect x="28" y="40" width="264" height="300" rx="16" fill="#E8EEF6" stroke="#D5E0EC" stroke-width="2" stroke-dasharray="8 8"/>
+  <path d="M96 302L143 246C149 239 159 238 166 244L188 263L204 244C211 236 224 237 230 246L270 302H96Z" fill="#D7E2EF"/>
+  <circle cx="215" cy="116" r="26" fill="#D7E2EF"/>
+  <rect x="111" y="148" width="98" height="84" rx="12" fill="#F8FAFC" stroke="#B8C8DA" stroke-width="3"/>
+  <path d="M129 194L150 174C155 170 161 170 166 174L176 184L184 176C189 171 197 171 202 177L223 203H129V194Z" fill="#C7D6E8"/>
+  <circle cx="188" cy="164" r="9" fill="#C7D6E8"/>
+  <path d="M135 128H203C209 128 214 133 214 139V148H126V137C126 132 130 128 135 128Z" fill="#DDE7F2" stroke="#B8C8DA" stroke-width="3"/>
+  <text x="160" y="376" text-anchor="middle" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#64748B">暂无图片</text>
+  <text x="160" y="402" text-anchor="middle" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="14" fill="#94A3B8">No image</text>
+</svg>
