@@ -774,7 +774,7 @@ export default function SamplePackPage() {
                 onRetry={createTechPackViews}
               />
               <ProgressCard
-                title="CAD参考图"
+                title="线稿三视图图"
                 loading={state.creatingViews || cadViewRunning}
                 done={Boolean(cadViewDone)}
                 failed={state.cadViewTask?.status === 'failed'}
@@ -823,10 +823,10 @@ export default function SamplePackPage() {
                   )}
                   {cadViewImageUrl && (
                     <PreviewCard
-                      title="CAD参考图"
+                      title="线稿三视图"
                       src={cadViewImageUrl}
-                      alt="CAD参考图"
-                      onPreview={() => setPreviewImage({ src: cadViewImageUrl, alt: 'CAD参考图' })}
+                      alt="线稿三视图"
+                      onPreview={() => setPreviewImage({ src: cadViewImageUrl, alt: '线稿三视图' })}
                     />
                   )}
                 </div>
