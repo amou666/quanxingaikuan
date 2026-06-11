@@ -614,7 +614,10 @@ Return this JSON structure in Simplified Chinese:
       this.assertApiKey(config, 'Image generation');
 
       if (config.provider === 'toapis') {
-        return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config);
+        return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config, {
+          size,
+          aspectRatio,
+        });
       }
 
       // Try images/generations endpoint first
@@ -638,7 +641,10 @@ Return this JSON structure in Simplified Chinese:
         const errText = await response.text();
         // Fallback to chat completions with image
         if (response.status === 404 || secondaryImageBase64 || this.shouldFallbackToChatImageGeneration(response.status, errText)) {
-          return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config);
+          return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config, {
+            size,
+            aspectRatio,
+          });
         }
         throw new Error(`Image generation API error ${response.status}: ${errText}`);
       }
@@ -686,6 +692,7 @@ Return this JSON structure in Simplified Chinese:
     referenceImageBase64: string,
     secondaryImageBase64?: string,
     config?: AiProviderConfig,
+    outputOptions?: { size?: string; aspectRatio?: string },
   ): Promise<string> {
     const runtimeConfig = config || await this.resolveActiveConfig('image');
     this.assertApiKey(runtimeConfig, 'Chat-based image generation');
@@ -703,6 +710,10 @@ Return this JSON structure in Simplified Chinese:
       });
     }
 
+    const ratioInstruction = outputOptions?.aspectRatio
+      ? `\n\nOutput canvas requirement: generate the final image as ${outputOptions.aspectRatio} (${outputOptions.size || 'wide canvas'}). Preserve this aspect ratio exactly.`
+      : '';
+
     const response = await this.fetchWithTimeout(this.chatEndpointForConfig(runtimeConfig), {
       method: 'POST',
       headers: {
@@ -715,7 +726,7 @@ Return this JSON structure in Simplified Chinese:
           {
             role: 'user',
             content: [
-              { type: 'text', text: prompt },
+              { type: 'text', text: `${prompt}${ratioInstruction}` },
               ...imageContent,
             ],
           },

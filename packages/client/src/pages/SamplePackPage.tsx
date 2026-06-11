@@ -818,7 +818,6 @@ export default function SamplePackPage() {
                       title="款式三视图"
                       src={styleViewImageUrl}
                       alt="款式三视图"
-                      maxHeight="max-h-[360px]"
                       onPreview={() => setPreviewImage({ src: styleViewImageUrl, alt: '款式三视图' })}
                     />
                   )}
@@ -827,7 +826,6 @@ export default function SamplePackPage() {
                       title="CAD参考图"
                       src={cadViewImageUrl}
                       alt="CAD参考图"
-                      maxHeight="max-h-[360px]"
                       onPreview={() => setPreviewImage({ src: cadViewImageUrl, alt: 'CAD参考图' })}
                     />
                   )}
@@ -951,13 +949,11 @@ function PreviewCard({
   title,
   src,
   alt,
-  maxHeight,
   onPreview,
 }: {
   title: string;
   src: string;
   alt: string;
-  maxHeight: string;
   onPreview: () => void;
 }) {
   return (
@@ -966,7 +962,7 @@ function PreviewCard({
       <button
         type="button"
         onClick={onPreview}
-        className={`group relative flex aspect-video w-full items-center justify-center bg-slate-50 ${maxHeight}`}
+        className="group relative flex aspect-video w-full items-center justify-center bg-slate-50"
         title="点击放大查看"
       >
         <img src={src} alt={alt} className="h-full w-full object-contain" />

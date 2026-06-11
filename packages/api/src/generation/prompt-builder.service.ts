@@ -36,6 +36,14 @@ export class PromptBuilderService {
 6. Image aspect ratio must be 3:4 (width:height).
 7. Do not add any visible option titles, captions, labels, numbers, annotations, UI text, logos, watermarks, or explanatory words inside the image. If text is needed for the app, it will be rendered by the frontend outside the image.`;
 
+  private readonly THREE_VIEW_OUTPUT_CONSTRAINTS = `Requirements:
+1. Generate one wide horizontal technical presentation image.
+2. Image aspect ratio must be 16:9 (width:height), suitable for a three-column front/side/back sheet.
+3. Use a clean white or very light studio background.
+4. Keep the garment views aligned, evenly spaced, and consistent in scale.
+5. High detail, clearly showing fabric texture, construction lines, trims, and sewing craftsmanship.
+6. Do not add any visible option titles, captions, labels, numbers, annotations, UI text, logos, watermarks, or explanatory words inside the image. If text is needed for the app, it will be rendered by the frontend outside the image.`;
+
   build(options: PromptOptions): string {
     const baseDescription = this.buildBaseDescription(options.analysis);
     const modificationInstruction = this.buildModificationInstruction(options);
@@ -53,7 +61,7 @@ ${baseDescription}
 ${modificationInstruction}
 
 ${userSpecificRequirements}[Output Requirements]
-${this.OUTPUT_CONSTRAINTS}`;
+${options.feature === 'three_view' ? this.THREE_VIEW_OUTPUT_CONSTRAINTS : this.OUTPUT_CONSTRAINTS}`;
   }
 
   buildForSeries(options: PromptOptions): string[] {
