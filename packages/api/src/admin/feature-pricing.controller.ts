@@ -14,7 +14,14 @@ const FEATURE_KEYS = [
   'change_material',
   'fusion',
   'series',
+  'model_asset',
+  'try_on',
+  'image_hd',
   'three_view',
+  'sample_style_view',
+  'sample_line_view',
+  'sample_factory_data',
+  'pattern_asset',
   'selection_business_analysis',
   'selection_competitor',
 ] as const;
@@ -70,7 +77,7 @@ export class FeaturePricingController {
   upsert(@Body() dto: UpsertFeaturePricingDto, @CurrentUser() user: AuthenticatedUser) {
     return this.featurePricing.upsert({
       ...dto,
-      updatedBy: user.phone,
+      updatedBy: user.username || user.phone || String(user.id),
     });
   }
 

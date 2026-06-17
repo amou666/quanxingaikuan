@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import Pagination from '../common/Pagination';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 const SELECTOR_PAGE_SIZE = 20;
 
@@ -129,9 +130,7 @@ export default function StyleSelector({ open, onClose }: StyleSelectorProps) {
             {projects.map((project) => {
               const isActive = activeStyleId === project.id;
               const isSwitching = switchingId === project.id;
-              const coverUrl = project.coverImage?.filePath
-                ? `/uploads/${project.coverImage.filePath}`
-                : null;
+              const coverUrl = imageAssetUrl(project.coverImage, 'thumb');
 
               return (
                 <button
@@ -152,6 +151,8 @@ export default function StyleSelector({ open, onClose }: StyleSelectorProps) {
                         src={coverUrl}
                         alt={project.name}
                         className="h-full w-full object-cover"
+                        loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-blue-200">

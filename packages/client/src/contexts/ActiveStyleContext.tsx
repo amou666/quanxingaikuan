@@ -28,6 +28,8 @@ interface ActiveStyleContextValue {
   currentReferenceImageId: string | null;
   /** 设置当前首页选中的参考图（乐观更新 + 防抖落库） */
   setCurrentReferenceImageId: (imageId: string | null) => void;
+  /** 给指定款式设置当前参考图，避免切项目时 React state 尚未同步导致写错项目 */
+  setProjectReferenceImage: (projectId: string, imageId: string | null) => Promise<void>;
   /** 设置活跃款式（通过 ID 获取完整信息） */
   setActiveStyle: (projectId: string) => Promise<void>;
   /** 清除活跃款式 */
@@ -41,6 +43,7 @@ const ActiveStyleContext = createContext<ActiveStyleContextValue>({
   activeStyleId: null,
   currentReferenceImageId: null,
   setCurrentReferenceImageId: () => {},
+  setProjectReferenceImage: async () => {},
   setActiveStyle: async () => {},
   clearActiveStyle: () => {},
   isReady: false,
@@ -204,6 +207,25 @@ export function ActiveStyleProvider({ children }: { children: ReactNode }) {
     [activeStyleId, flushReferenceWrite],
   );
 
+  const setProjectReferenceImage = useCallback(
+    async (projectId: string, imageId: string | null) => {
+      if (writeTimerRef.current) {
+        window.clearTimeout(writeTimerRef.current);
+        writeTimerRef.current = null;
+      }
+      await setActiveReferenceImage(projectId, imageId);
+      lastWrittenRef.current = { projectId, imageId };
+      inFlightWriteRef.current = null;
+      if (activeStyleIdRef.current === projectId) {
+        setCurrentReferenceImageId(imageId);
+        setActiveStyleProject((project) => (
+          project?.id === projectId ? { ...project, activeReferenceImageId: imageId } : project
+        ));
+      }
+    },
+    [],
+  );
+
   // 镜像 flushReferenceWrite 到 ref：卸载 cleanup 读 ref 而非闭包，避免 deps 包含它导致 effect 重订阅
   const flushReferenceWriteRef = useRef(flushReferenceWrite);
   useEffect(() => { flushReferenceWriteRef.current = flushReferenceWrite; }, [flushReferenceWrite]);
@@ -227,6 +249,7 @@ export function ActiveStyleProvider({ children }: { children: ReactNode }) {
       activeStyleId,
       currentReferenceImageId,
       setCurrentReferenceImageId: setCurrentReferenceImageIdWithPersist,
+      setProjectReferenceImage,
       setActiveStyle,
       clearActiveStyle,
       isReady,
@@ -236,6 +259,7 @@ export function ActiveStyleProvider({ children }: { children: ReactNode }) {
       activeStyleId,
       currentReferenceImageId,
       setCurrentReferenceImageIdWithPersist,
+      setProjectReferenceImage,
       setActiveStyle,
       clearActiveStyle,
       isReady,

@@ -1,12 +1,27 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { BookmarkPlus, Download, Loader2, Scissors, Wand2 } from 'lucide-react';
+import { BookmarkPlus, Download, FileText, Loader2, Scissors, Wand2 } from 'lucide-react';
 import BackButton from '../components/common/BackButton';
-import { addSelectionItem, getTask, unwrapApiData, uploadImage } from '../api/client';
+import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
+import {
+  addSelectionItem,
+  createSampleTask,
+  createTask,
+  getTask,
+  replaceImageFile,
+  setActiveReferenceImage,
+  unwrapApiData,
+  updateSelectionItem,
+  uploadImage,
+} from '../api/client';
 import { useActiveStyle } from '../contexts/ActiveStyleContext';
 import { useToast } from '../components/common/ToastProvider';
 import { useWorkbenchFlow } from '../hooks/useWorkbenchFlow';
 import { loadImage } from '../utils/image';
+import { getFriendlyError, getHttpStatus } from '../utils/appErrors';
+import { isTwoXImage } from '@fashionai/shared/src/constants';
+import StyleFlowProgress from '../components/common/StyleFlowProgress';
+import { canExtractSingleFromFeature } from '../utils/extractableFeature';
 
 type QuadIndex = 0 | 1 | 2 | 3;
 
@@ -45,10 +60,23 @@ const cropQuadrant = async (src: string, quad: QuadIndex) => {
   });
 };
 
+const waitForTaskDone = async (taskId: string) => {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 6 * 60 * 1000) {
+    const res = await getTask(taskId);
+    const task = unwrapApiData<any>(res);
+    if (['succeeded', 'failed', 'refunded', 'cancelled'].includes(task?.status)) {
+      return task;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2500));
+  }
+  throw new Error('变高清等待超时，请稍后在最近生成查看结果');
+};
+
 export default function WorkbenchPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
-  const { activeStyleId, setActiveStyle } = useActiveStyle();
+  const { activeStyleId, setActiveStyle, setCurrentReferenceImageId } = useActiveStyle();
   const toast = useToast();
 
   const [task, setTask] = useState<any>(null);
@@ -59,6 +87,11 @@ export default function WorkbenchPage() {
   const [extractedImage, setExtractedImage] = useState<any>(null);
   const [addingToSelection, setAddingToSelection] = useState(false);
   const [addedToSelection, setAddedToSelection] = useState(false);
+  const [selectionItem, setSelectionItem] = useState<any>(null);
+  const [enteringSample, setEnteringSample] = useState(false);
+  const [sampleReady, setSampleReady] = useState(false);
+  const [upscaling, setUpscaling] = useState(false);
+  const [previewImage, setPreviewImage] = useState('');
 
   const flow = useWorkbenchFlow({
     projectId: null,
@@ -67,6 +100,7 @@ export default function WorkbenchPage() {
   const selectedQuad = flow.snapshot.selectedQuad as QuadIndex;
   const selectedQuadLabel = QUADS.find((item) => item.index === selectedQuad)?.label || '款式';
   const resultUrl = task?.resultImage?.filePath ? `/uploads/${task.resultImage.filePath}` : '';
+  const flowCurrent = sampleReady ? 'sample' : selectionItem ? 'selection' : extractedPreview ? 'extract' : 'extract';
 
   const loadTask = async () => {
     if (!taskId) return;
@@ -78,8 +112,17 @@ export default function WorkbenchPage() {
         await setActiveStyle(loadedTask.styleProjectId);
       }
     } catch (err: any) {
-      setError(err?.message || '加载任务失败');
-      toast.error('加载任务失败');
+      const status = getHttpStatus(err);
+      if (status === 401) {
+        setError('登录状态已失效，请重新登录后再打开任务');
+      } else if (status === 404) {
+        setError('任务不存在或已删除');
+        toast.warn('任务不存在或已删除');
+      } else {
+        const message = getFriendlyError(err?.message, '加载任务失败，请稍后重试');
+        setError(message);
+        toast.error(message);
+      }
     } finally {
       setLoading(false);
     }
@@ -93,6 +136,9 @@ export default function WorkbenchPage() {
   const resetExtractedStyle = () => {
     setExtractedImage(null);
     setExtractedPreview('');
+    setAddedToSelection(false);
+    setSelectionItem(null);
+    setSampleReady(false);
   };
 
   const handleSelectQuad = (quadIndex: QuadIndex) => {
@@ -114,6 +160,14 @@ export default function WorkbenchPage() {
         createProject: !activeStyleId && !task?.styleProjectId,
       });
       const image = unwrapApiData<any>(res);
+      if (!image?.id) {
+        throw new Error('提取图片保存失败');
+      }
+      if (image.styleProjectId) {
+        await setActiveReferenceImage(image.styleProjectId, image.id);
+        await setActiveStyle(image.styleProjectId);
+        setCurrentReferenceImageId(image.id);
+      }
       setExtractedImage(image);
       flow.markExtracted(image.id);
       return image;
@@ -150,6 +204,7 @@ export default function WorkbenchPage() {
       navigate('/generate/reshape', {
         state: {
           preselectImageId: image.id,
+          preselectImage: image,
         },
       });
     } catch (err: any) {
@@ -163,19 +218,97 @@ export default function WorkbenchPage() {
     setAddingToSelection(true);
     try {
       const image = await ensureExtractedImage();
-      await addSelectionItem({
+      const res = await addSelectionItem({
         imageId: image.id,
         sourceTaskId: task?.id || taskId,
         styleProjectId: activeStyleId || task?.styleProjectId || image.styleProjectId || undefined,
         note: `${selectedQuadLabel} 单款`,
       });
-      toast.success('已加入选款看板');
+      const item = unwrapApiData<any>(res);
+      if (item?.id) {
+        setSelectionItem(item);
+      }
+      toast.success('已加入选款，下一步进入打样资料');
       setAddedToSelection(true);
     } catch (err: any) {
       setError(err?.message || '加入选款失败');
-      toast.error(`加入选款失败：${err?.message || '请稍后重试'}`);
+      toast.error(`加入选款失败：${err?.message || '请稍后重试'}。单款已保存，可稍后重试加入。`);
     } finally {
       setAddingToSelection(false);
+    }
+  };
+
+  const handleEnterSamplePack = async () => {
+    const itemId = selectionItem?.id;
+    if (!itemId) {
+      toast.warn('请先加入选款');
+      return;
+    }
+    if (sampleReady) {
+      navigate(`/selection-board/${itemId}/sample-pack`);
+      return;
+    }
+    setError('');
+    setEnteringSample(true);
+    try {
+      await createSampleTask(itemId, { status: 'todo' });
+      const res = await updateSelectionItem(itemId, { status: 'sampling', decisionTag: '进入打样' });
+      const updated = unwrapApiData<any>(res);
+      if (updated?.id) setSelectionItem(updated);
+      setSampleReady(true);
+      toast.success('已进入打样资料包');
+      navigate(`/selection-board/${itemId}/sample-pack`);
+    } catch (err: any) {
+      setError(err?.message || '进入打样失败');
+      toast.error(getFriendlyError(err?.message, '进入打样失败'));
+    } finally {
+      setEnteringSample(false);
+    }
+  };
+
+  const handleUpscaleExtracted = async () => {
+    setError('');
+    setUpscaling(true);
+    try {
+      const image = await ensureExtractedImage();
+      if (isTwoXImage(image)) {
+        toast.info('这张图已经是 2X 高清版');
+        return;
+      }
+      const res = await createTask({
+        feature: 'image_hd',
+        category: task?.category || 'auto',
+        material: task?.material || undefined,
+        requirements: '对提取单款图做 2X AI 高清重绘；保持服装、人物、姿势、背景和构图不变，只增强清晰度、面料纹理、五官皮肤细节、缝线和褶皱。',
+        generationOptions: {
+          mode: 'image_hd',
+          userRequirements: '保持原图内容不变，只做 2X 高清增强。',
+        },
+        referenceImageId: image.id,
+        styleProjectId: activeStyleId || task?.styleProjectId || image.styleProjectId || undefined,
+        genderGroup: task?.genderGroup || undefined,
+      });
+      const hdTask = unwrapApiData<any>(res);
+      if (!hdTask?.id) throw new Error('变高清任务创建失败');
+      toast.info('已开始 AI 变高清，完成后会替换当前单款图');
+      const finished = await waitForTaskDone(hdTask.id);
+      if (finished?.status !== 'succeeded' || !finished?.resultImage?.id) {
+        throw new Error(finished?.errorMessage || '变高清失败');
+      }
+      const replaceRes = await replaceImageFile(image.id, finished.resultImage.id);
+      const updated = unwrapApiData<any>(replaceRes);
+      setExtractedImage(updated);
+      setExtractedPreview(`/uploads/${updated.filePath}`);
+      if (updated.styleProjectId) {
+        await setActiveReferenceImage(updated.styleProjectId, updated.id);
+        setCurrentReferenceImageId(updated.id);
+      }
+      toast.success('当前单款已变高清并替换原图');
+    } catch (err: any) {
+      setError(err?.message || '变高清失败');
+      toast.error(`变高清失败：${err?.message || '请稍后重试'}`);
+    } finally {
+      setUpscaling(false);
     }
   };
 
@@ -200,10 +333,25 @@ export default function WorkbenchPage() {
     );
   }
 
+  if (!canExtractSingleFromFeature(task.feature)) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-app-shell">
+        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+          <p className="text-base font-semibold text-slate-900">当前结果不支持提取单款</p>
+          <p className="mt-2 text-sm text-slate-500">
+            只有 2x2 款式候选图可以四等分裁切；模特图、上身图、三视图和高清图会保留原图查看。
+          </p>
+          <button onClick={() => navigate(-1)} className="btn btn-secondary mt-4">返回</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-app-shell">
-      <div className="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
-        <BackButton title="挑一款留下来" subtitle="先选中要落地的款，提取单款后加入选款看板判断。" />
+    <div className="h-dvh overflow-hidden bg-app-shell">
+      <div className="mx-auto flex h-full max-w-6xl flex-col gap-3 p-4 lg:p-5">
+        <BackButton title="挑 1 个单款进打样" subtitle="选中一款，提取成单款，再加入选款打样。" />
+        <StyleFlowProgress current={flowCurrent} compact />
 
         <div className="grid grid-cols-2 gap-2 lg:hidden">
           {STEP_LABELS.map((label, index) => (
@@ -225,14 +373,15 @@ export default function WorkbenchPage() {
 
         {error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>}
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <div className="card">
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1 lg:pr-0">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="card min-h-0">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900">选中要落地的款</h2>
               <div className="text-xs text-gray-400">当前：{selectedQuadLabel}</div>
             </div>
             <div className="relative aspect-[3/4] overflow-hidden rounded-lg bg-gray-100">
-              <img src={resultUrl} alt="生成结果" className="h-full w-full object-contain" />
+              <img src={resultUrl} alt="生成结果" className="h-full w-full object-contain" decoding="async" />
               <div className="absolute inset-0 grid grid-cols-2 grid-rows-2">
                 {QUADS.map((item) => (
                   <button
@@ -272,25 +421,93 @@ export default function WorkbenchPage() {
             </div>
           </div>
 
-          <div className="card">
+          <div className="card min-h-0">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="font-semibold text-gray-900">提取单款</h2>
               <button
                 onClick={handleExtract}
                 disabled={extracting || !flow.can.extract}
-                className="btn btn-secondary"
+                className="btn btn-primary"
               >
                 {extracting ? <Loader2 size={16} className="animate-spin" /> : <Scissors size={16} />}
-                提取当前款
+                {extractedPreview ? '重新提取' : '提取这款'}
               </button>
             </div>
             {extractedPreview ? (
-              <div className="space-y-3">
-                <div className="overflow-hidden rounded-lg bg-gray-100">
+              <div className="min-h-0 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(extractedPreview)}
+                  className="relative min-h-0 w-full cursor-zoom-in overflow-hidden rounded-lg bg-gray-100"
+                  title="放大查看提取单款"
+                >
+                  {isTwoXImage(extractedImage) && (
+                    <span className="absolute left-2 top-2 z-10 rounded-md bg-blue-600 px-2 py-1 text-xs font-bold text-white shadow-sm">
+                      2X
+                    </span>
+                  )}
                   <img src={extractedPreview} alt="提取单款" className="max-h-[520px] w-full object-contain" />
-                </div>
-                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                  <div className="mr-auto text-xs text-green-600">已保存到我的图片</div>
+                </button>
+                <div className="flex flex-col gap-3">
+                  <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-3">
+                    <div className="text-sm font-semibold text-emerald-800">
+                      {sampleReady
+                        ? '这款已进入打样资料包'
+                        : selectionItem
+                          ? '已加入选款打样，可以进入资料包。'
+                          : '已提取为单款，下一步加入选款打样。'}
+                    </div>
+                    <div className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
+                      <div className="rounded-lg bg-white px-2.5 py-2 text-emerald-700">1. 提取单款</div>
+                      <div className={`rounded-lg px-2.5 py-2 ${selectionItem ? 'bg-white text-emerald-700' : 'bg-white/60 text-slate-500'}`}>
+                        2. 加入选款
+                      </div>
+                      <div className={`rounded-lg px-2.5 py-2 ${sampleReady ? 'bg-white text-emerald-700' : 'bg-white/60 text-slate-500'}`}>
+                        3. 打样资料
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                    <button
+                      type="button"
+                      onClick={
+                        sampleReady
+                          ? handleEnterSamplePack
+                          : selectionItem
+                            ? handleEnterSamplePack
+                            : handleAddToSelection
+                      }
+                      disabled={addingToSelection || enteringSample || (!selectionItem && !extractedImage?.id && extracting)}
+                      className="btn btn-primary sm:flex-[1.2]"
+                    >
+                      {addingToSelection || enteringSample ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : sampleReady ? (
+                        <FileText size={16} />
+                      ) : selectionItem ? (
+                        <FileText size={16} />
+                      ) : (
+                        <BookmarkPlus size={16} />
+                      )}
+                      {sampleReady ? '打开打样资料包' : selectionItem ? '进入打样资料包' : '加入选款打样'}
+                    </button>
+                    {selectionItem && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/selection-board')}
+                        className="btn btn-secondary"
+                      >
+                        回到选款打样
+                    </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleContinueEdit}
+                      disabled={!extractedImage?.id && extracting}
+                      className="btn btn-secondary"
+                    >
+                      <Wand2 size={16} /> 继续改款
+                    </button>
                   <button
                     type="button"
                     onClick={() => handleDownload(extractedImage?.filePath)}
@@ -301,40 +518,31 @@ export default function WorkbenchPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleAddToSelection}
-                    disabled={addingToSelection || (!extractedImage?.id && extracting)}
+                    onClick={handleUpscaleExtracted}
+                    disabled={upscaling || !extractedImage?.id || isTwoXImage(extractedImage)}
                     className="btn btn-secondary"
                   >
-                    {addingToSelection ? <Loader2 size={16} className="animate-spin" /> : <BookmarkPlus size={16} />}
-                    加入选款
+                    {upscaling ? <Loader2 size={16} className="animate-spin" /> : <Wand2 size={16} />}
+                    {isTwoXImage(extractedImage) ? '已高清' : '变高清'}
                   </button>
-                  {addedToSelection && (
-                    <button
-                      type="button"
-                      onClick={() => navigate('/selection-board')}
-                      className="btn btn-primary"
-                    >
-                      去看板判断
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleContinueEdit}
-                    disabled={!extractedImage?.id && extracting}
-                    className="btn btn-primary"
-                  >
-                    <Wand2 size={16} /> 继续改这款
-                  </button>
+                  </div>
                 </div>
               </div>
             ) : (
               <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-dashed border-gray-200 bg-gray-50 p-8 text-center text-sm text-gray-400">
-                先选中要落地的款，再点“提取当前款”。提取后才能加入选款看板。
+                选中左侧其中一款后，点“提取这款”。
               </div>
             )}
           </div>
+          </div>
         </div>
       </div>
+      <ImagePreviewPortal
+        open={!!previewImage}
+        src={previewImage}
+        alt="提取单款"
+        onClose={() => setPreviewImage('')}
+      />
     </div>
   );
 }

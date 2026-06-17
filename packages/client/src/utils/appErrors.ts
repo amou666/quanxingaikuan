@@ -3,6 +3,13 @@ export function getFriendlyError(message: unknown, fallback = '操作失败，�
   const normalized = text.toLowerCase();
 
   if (
+    normalized.includes('api_unavailable') ||
+    normalized.includes('后端服务未启动') ||
+    normalized.includes('econnrefused')
+  ) {
+    return '后端服务未启动，请先运行 npm run dev:all';
+  }
+  if (
     normalized.includes('image generation timeout') ||
     normalized.includes('chat-based image generation timeout')
   ) {
@@ -32,4 +39,22 @@ export function getFriendlyError(message: unknown, fallback = '操作失败，�
   }
 
   return text || fallback;
+}
+
+export function getHttpStatus(error: unknown): number | undefined {
+  const err = error as {
+    statusCode?: number;
+    status?: number;
+    code?: number | string;
+    response?: { status?: number; data?: { code?: number | string; statusCode?: number } };
+  } | null | undefined;
+  const raw =
+    err?.statusCode ??
+    err?.status ??
+    err?.response?.status ??
+    err?.response?.data?.statusCode ??
+    err?.response?.data?.code ??
+    err?.code;
+  const numeric = typeof raw === 'string' ? Number(raw) : raw;
+  return Number.isFinite(numeric) ? Number(numeric) : undefined;
 }

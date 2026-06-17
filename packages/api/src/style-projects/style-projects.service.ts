@@ -1,9 +1,8 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaginationHelper } from '../common/pagination.helper';
-import { unlink } from 'fs/promises';
-import { join } from 'path';
-import { UPLOAD_ROOT } from '../common/upload-path';
+import { isReferenceSelectableRole } from '@fashionai/shared/src/constants';
+import { removeImageFiles } from '../images/image-derivatives';
 
 interface ProjectBusinessInput {
   styleNo?: string | null;
@@ -16,9 +15,6 @@ interface ProjectBusinessInput {
 
 @Injectable()
 export class StyleProjectsService {
-  private readonly logger = new Logger(StyleProjectsService.name);
-  private uploadBase = UPLOAD_ROOT;
-
   constructor(
     private prisma: PrismaService,
     private pagination: PaginationHelper,
@@ -47,6 +43,35 @@ export class StyleProjectsService {
     } catch {
       return null;
     }
+  }
+
+  private parseSince(value?: string) {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  private imageRoleWhere(role?: string): Record<string, any> {
+    if (!role || role === 'all') return {};
+    const roles = role.split(',').map((item) => item.trim()).filter(Boolean);
+    const or: any[] = [];
+    for (const item of roles) {
+      if (item === 'reference') {
+        or.push({ role: { in: ['reference', 'original'] } }, { role: null, type: 'uploaded' });
+        continue;
+      }
+      if (item === 'generated_canvas') {
+        or.push({ role: 'generated_canvas' }, { role: null, type: 'generated' });
+        continue;
+      }
+      or.push({ role: item });
+    }
+    return or.length === 1 ? or[0] : { OR: or };
+  }
+
+  private normalizeImageRole(image: { role?: string | null; type?: string | null }) {
+    if (image.role) return image.role === 'original' ? 'reference' : image.role;
+    return image.type === 'uploaded' ? 'reference' : 'generated_canvas';
   }
 
   /**
@@ -100,9 +125,21 @@ export class StyleProjectsService {
     if (options.q) {
       where.name = { contains: options.q };
     }
-    if (options.since) {
-      where.updatedAt = { gte: new Date(options.since) };
-    }
+    const since = this.parseSince(options.since);
+    if (since) where.updatedAt = { gte: since };
+
+    const cardImageSelect = {
+      id: true,
+      userId: true,
+      type: true,
+      originalName: true,
+      filePath: true,
+      thumbPath: true,
+      previewPath: true,
+      role: true,
+      styleProjectId: true,
+      createdAt: true,
+    } as const;
 
     const [items, total] = await Promise.all([
       this.prisma.styleProject.findMany({
@@ -110,10 +147,26 @@ export class StyleProjectsService {
         orderBy: { updatedAt: 'desc' },
         skip: p.skip,
         take: p.take,
-        include: {
-          rootImage: true,
-          coverImage: true,
-          images: { orderBy: { createdAt: 'asc' }, take: 12 },
+        select: {
+          id: true,
+          userId: true,
+          name: true,
+          folderPath: true,
+          coverImageId: true,
+          rootImageId: true,
+          category: true,
+          material: true,
+          styleNo: true,
+          season: true,
+          workflowStatus: true,
+          tags: true,
+          activeReferenceImageId: true,
+          workbenchState: true,
+          createdAt: true,
+          updatedAt: true,
+          rootImage: { select: cardImageSelect },
+          coverImage: { select: cardImageSelect },
+          images: { select: cardImageSelect, orderBy: { createdAt: 'asc' }, take: 4 },
           _count: { select: { images: true, tasks: true } },
         },
       }),
@@ -129,17 +182,50 @@ export class StyleProjectsService {
       include: {
         rootImage: true,
         coverImage: true,
-        images: { orderBy: { createdAt: 'desc' } },
+        images: { orderBy: { createdAt: 'desc' }, take: 24 },
         tasks: {
           orderBy: { createdAt: 'desc' },
           take: 50,
           include: { referenceImage: true, secondaryImage: true, resultImage: true },
         },
-        _count: { select: { tasks: true } },
+        _count: { select: { tasks: true, images: true } },
       },
     });
     if (!project) throw new NotFoundException('项目不存在');
     return this.formatProject(project);
+  }
+
+  async listImages(id: string, userId: number, options: { role?: string; page?: number; pageSize?: number } = {}) {
+    const project = await this.prisma.styleProject.findFirst({
+      where: { id, userId },
+      select: { id: true },
+    });
+    if (!project) throw new NotFoundException('项目不存在');
+
+    const p = this.pagination.normalize(options);
+    const where: any = { userId, styleProjectId: id, ...this.imageRoleWhere(options.role) };
+
+    const [items, total, countRows] = await Promise.all([
+      this.prisma.image.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: p.skip,
+        take: p.take,
+      }),
+      this.prisma.image.count({ where }),
+      this.prisma.image.findMany({
+        where: { userId, styleProjectId: id },
+        select: { role: true, type: true },
+      }),
+    ]);
+
+    const roleCounts = countRows.reduce<Record<string, number>>((acc, image) => {
+      const roleKey = this.normalizeImageRole(image);
+      acc[roleKey] = (acc[roleKey] || 0) + 1;
+      return acc;
+    }, {});
+
+    return { ...this.pagination.result(items, total, p), roleCounts };
   }
 
   /**
@@ -179,10 +265,13 @@ export class StyleProjectsService {
       if (data.activeReferenceImageId) {
         const image = await this.prisma.image.findFirst({
           where: { id: data.activeReferenceImageId, userId, styleProjectId: id },
-          select: { id: true },
+          select: { id: true, role: true },
         });
         if (!image) {
           throw new BadRequestException('参考图不存在或不属于当前项目');
+        }
+        if (!isReferenceSelectableRole(image.role)) {
+          throw new BadRequestException('当前图片不能作为主参考图');
         }
       }
       updateData.activeReferenceImageId = data.activeReferenceImageId || null;
@@ -208,10 +297,13 @@ export class StyleProjectsService {
     if (imageId) {
       const image = await this.prisma.image.findFirst({
         where: { id: imageId, userId, styleProjectId: id },
-        select: { id: true },
+        select: { id: true, role: true },
       });
       if (!image) {
         throw new BadRequestException('参考图不存在或不属于当前用户');
+      }
+      if (!isReferenceSelectableRole(image.role)) {
+        throw new BadRequestException('当前图片不能作为主参考图');
       }
     }
 
@@ -248,23 +340,44 @@ export class StyleProjectsService {
     if (!project) throw new NotFoundException('项目不存在');
 
     const imageIds = project.images.map((image) => image.id);
-    const filePaths = project.images.map((image) => image.filePath);
+    const filePaths = project.images.flatMap((image) => [image.filePath, image.thumbPath, image.previewPath]);
+
+    const activeTaskCount = await this.prisma.generationTask.count({
+      where: {
+        userId,
+        status: { in: ['queued', 'processing'] },
+        OR: [
+          { styleProjectId: id },
+          ...(imageIds.length > 0
+            ? [
+                { referenceImageId: { in: imageIds } },
+                { secondaryImageId: { in: imageIds } },
+                { resultImageId: { in: imageIds } },
+              ]
+            : []),
+        ],
+      },
+    });
+    if (activeTaskCount > 0) {
+      throw new BadRequestException('项目内还有生成任务正在运行，请等待任务完成后再删除项目');
+    }
+    if (imageIds.length > 0) {
+      const historicalImageTaskCount = await this.prisma.generationTask.count({
+        where: {
+          userId,
+          OR: [
+            { referenceImageId: { in: imageIds } },
+            { secondaryImageId: { in: imageIds } },
+            { resultImageId: { in: imageIds } },
+          ],
+        },
+      });
+      if (historicalImageTaskCount > 0) {
+        throw new BadRequestException('项目图片已被生成记录引用，删除项目会破坏历史记录，请先保留项目');
+      }
+    }
 
     await this.prisma.$transaction(async (tx) => {
-      if (imageIds.length > 0) {
-        await tx.generationTask.updateMany({
-          where: { userId, secondaryImageId: { in: imageIds } },
-          data: { secondaryImageId: null },
-        });
-        await tx.generationTask.updateMany({
-          where: { userId, resultImageId: { in: imageIds } },
-          data: { resultImageId: null },
-        });
-        await tx.generationTask.deleteMany({
-          where: { userId, referenceImageId: { in: imageIds } },
-        });
-      }
-
       await tx.generationTask.updateMany({
         where: { userId, styleProjectId: id },
         data: { styleProjectId: null },
@@ -275,10 +388,7 @@ export class StyleProjectsService {
     });
 
     // 数据库删除成功后再清磁盘，避免 DB 失败但文件已丢失。
-    for (const filePath of filePaths) {
-      const fullPath = join(this.uploadBase, filePath);
-      try { await unlink(fullPath); } catch { /* ignore */ }
-    }
+    await removeImageFiles(filePaths);
 
     return { message: '项目已删除' };
   }

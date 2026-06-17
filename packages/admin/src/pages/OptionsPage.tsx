@@ -26,7 +26,7 @@ type OptionConfig = {
 type OptionTypeConfig = {
   key: string;
   label: string;
-  group: '基础选项' | '一键爆款';
+  group: '基础选项' | '打样包' | '加卖点' | '一键爆款' | '一键上身';
   helper?: string;
   categoryLabel?: string;
   categoryPlaceholder?: string;
@@ -48,6 +48,136 @@ const OPTION_TYPES: OptionTypeConfig[] = [
     group: '基础选项',
     categoryLabel: '所属分类 Key',
     categoryPlaceholder: '例如 natural、sheer、pile',
+  },
+  {
+    key: 'sample_size_preset',
+    label: '样衣尺码预设',
+    group: '打样包',
+    helper: '打样包基础信息里的样衣尺码快捷按钮。',
+  },
+  {
+    key: 'sample_size_range_preset',
+    label: '目标尺码段预设',
+    group: '打样包',
+    helper: '打样包基础信息里的目标尺码段/身高段快捷按钮。',
+  },
+  {
+    key: 'try_on_gender',
+    label: '模特性别',
+    group: '一键上身',
+    helper: '生成模特和一键上身里的性别/人群选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_country',
+    label: '国家/地区',
+    group: '一键上身',
+    helper: '生成模特的人种/地区风格选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_age',
+    label: '年龄段',
+    group: '一键上身',
+    helper: '生成模特的年龄段选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_height',
+    label: '身高体量',
+    group: '一键上身',
+    helper: '生成模特的身高和比例选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_hairstyle',
+    label: '发型',
+    group: '一键上身',
+    helper: '生成模特的发型选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_skin_tone',
+    label: '肤色',
+    group: '一键上身',
+    helper: '生成模特的肤色和皮肤质感选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_body_type',
+    label: '身材',
+    group: '一键上身',
+    helper: '生成模特的身材比例选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_face_shape',
+    label: '脸型',
+    group: '一键上身',
+    helper: '生成模特的脸型和五官气质选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_model_style',
+    label: '模特风格',
+    group: '一键上身',
+    helper: '生成模特的整体气质和穿搭风格。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'try_on_scene',
+    label: '上身场景',
+    group: '一键上身',
+    helper: '一键上身的拍摄场景选项。',
+    categoryLabel: '提示词',
+  },
+  {
+    key: 'add_element_selling_direction',
+    label: '卖点方向',
+    group: '加卖点',
+    helper: '加卖点页面“想卖什么感觉”的老板语言选项，控制商业卖点方向。',
+    categoryLabel: '提示词',
+    categoryPlaceholder: '例如：强调显瘦显高、腰线比例和上身精神，但不要大改原版型。',
+  },
+  {
+    key: 'add_element_position',
+    label: '加点位置',
+    group: '加卖点',
+    helper: '加卖点页面“加在哪里”的位置选项，可覆盖服装、鞋包、帽子等品类。',
+    categoryLabel: '提示词',
+    categoryPlaceholder: '例如：优先在领口/帽子位置做局部卖点，位置需符合品类结构。',
+  },
+  {
+    key: 'add_element_detail_type',
+    label: '细节类型',
+    group: '加卖点',
+    helper: '加卖点页面“加什么细节”的工艺/设计手段。',
+    categoryLabel: '提示词',
+    categoryPlaceholder: '例如：使用可生产的刺绣/贴布/小标细节，随面料褶皱自然融合。',
+  },
+  {
+    key: 'add_element_cost_level',
+    label: '成本工艺强度',
+    group: '加卖点',
+    helper: '控制加卖点的打样难度和成本，避免 AI 做得太复杂。',
+    categoryLabel: '提示词',
+    categoryPlaceholder: '例如：低成本快反，只允许小面积低风险细节，普通工厂好打样。',
+  },
+  {
+    key: 'pattern_fusion_mode',
+    label: '图案融合方式',
+    group: '加卖点',
+    helper: '图案参考融合里的“做成什么效果”，比如满印花、局部刺绣、贴布章标。',
+    categoryLabel: '提示词',
+    categoryPlaceholder: '例如：让图案沿衣服褶皱、缝线和透视自然融合，不要像贴纸。',
+  },
+  {
+    key: 'pattern_intensity',
+    label: '图案明显程度',
+    group: '加卖点',
+    helper: '图案参考融合里的“要多明显”，控制轻微点缀、明显卖点、爆款夸张等。',
+    categoryLabel: '提示词',
+    categoryPlaceholder: '例如：保持图案清晰但必须贴合面料褶皱和材质纹理。',
   },
   {
     key: 'series_direction',

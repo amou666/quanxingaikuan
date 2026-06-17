@@ -8,12 +8,13 @@ import ImagesPage from './pages/ImagesPage';
 import ModelsPage from './pages/ModelsPage';
 import OptionsPage from './pages/OptionsPage';
 import FeaturePricingPage from './pages/FeaturePricingPage';
-import { login } from './api/client';
+import { getDashboard, login } from './api/client';
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('fashion_admin_token') || '');
-  const [phone, setPhone] = useState('');
-  const [code, setCode] = useState('');
+  const showTestLogin = import.meta.env.DEV || import.meta.env.VITE_SHOW_TEST_LOGIN === 'true';
+  const [account, setAccount] = useState(showTestLogin ? '13800000000' : '');
+  const [password, setPassword] = useState(showTestLogin ? '000000' : '');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -23,17 +24,27 @@ export default function App() {
     return () => window.removeEventListener('fashion_admin_auth_failed', handleAuthFailed);
   }, []);
 
+  useEffect(() => {
+    if (!token) return;
+    getDashboard().catch(() => {
+      localStorage.removeItem('fashion_admin_token');
+      setToken('');
+    });
+  }, [token]);
+
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      const res = await login(phone.trim(), code.trim()) as any;
+      const res = await login(account.trim(), password.trim()) as any;
       const data = res.data || res;
       if (!data.token) throw new Error('登录结果缺少 token');
       localStorage.setItem('fashion_admin_token', data.token);
+      await getDashboard();
       setToken(data.token);
     } catch (err: any) {
+      localStorage.removeItem('fashion_admin_token');
       setError(err.message || '登录失败');
     } finally {
       setSubmitting(false);
@@ -46,28 +57,31 @@ export default function App() {
         <form onSubmit={handleLogin} className="card w-full max-w-sm space-y-4">
           <div>
             <h1 className="text-xl font-bold text-slate-900">FashionAI 管理后台</h1>
-            <p className="text-sm text-slate-500 mt-1">使用管理员手机号登录</p>
+            <p className="text-sm text-slate-500 mt-1">使用管理员账号密码登录</p>
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">手机号</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">账号</label>
             <input
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
+              value={account}
+              onChange={(event) => setAccount(event.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500"
-              placeholder="请输入手机号"
+              placeholder="请输入管理员账号"
+              autoComplete="username"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">验证码</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">密码</label>
             <input
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500"
-              placeholder="开发环境默认 000000"
+              placeholder="请输入密码"
+              autoComplete="current-password"
             />
           </div>
           {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error}</div>}
-          <button type="submit" disabled={submitting || !phone.trim() || !code.trim()} className="btn btn-primary w-full">
+          <button type="submit" disabled={submitting || !account.trim() || !password.trim()} className="btn btn-primary w-full">
             {submitting ? '登录中...' : '登录'}
           </button>
         </form>

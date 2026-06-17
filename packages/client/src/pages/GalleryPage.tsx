@@ -17,11 +17,14 @@ import {
 } from 'lucide-react';
 import {
   addSelectionItem,
+  createTask,
   deleteImage,
   deleteStyleProject,
+  getTask,
   getStyleProject,
   listImages,
   listStyleProjects,
+  replaceImageFile,
   unwrapApiData,
   updateStyleProject,
 } from '../api/client';
@@ -35,22 +38,37 @@ import type { ProjectMeta } from '../components/gallery/types';
 import ImageTile from '../components/gallery/ImageTile';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
-import { IMAGE_ROLE_LABELS, FEATURE_LABELS, REFERENCE_SELECTABLE_ROLES } from '@fashionai/shared/src/constants';
+import StyleFlowProgress from '../components/common/StyleFlowProgress';
+import { IMAGE_ROLE_LABELS, FEATURE_LABELS, REFERENCE_SELECTABLE_ROLES, isReferenceSelectableRole } from '@fashionai/shared/src/constants';
 import type { ImageAsset, StyleProject } from '@fashionai/shared';
 
 type ViewMode = 'projects' | 'images';
 type FilterType = 'all' | (keyof typeof IMAGE_ROLE_LABELS);
 
-const PROJECT_PAGE_SIZE = 20;
+const PROJECT_PAGE_SIZE = 10;
 const IMAGE_PAGE_SIZE = 20;
 
 const FILTER_TABS: { key: FilterType; label: string }[] = [
-  { key: 'all', label: '全部图片' },
+  { key: 'all', label: '全部素材' },
   { key: 'reference', label: '参考图' },
   { key: 'selected_style', label: '提取单款' },
+  { key: 'model_reference', label: '模特' },
   { key: 'generated_canvas', label: '生成画布' },
-  { key: 'tech_pack_sheet', label: 'Tech Pack' },
+  { key: 'tech_pack_sheet', label: '打样资料' },
 ];
+
+const waitForTaskDone = async (taskId: string) => {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 6 * 60 * 1000) {
+    const res = await getTask(taskId);
+    const task = unwrapApiData<any>(res);
+    if (['succeeded', 'failed', 'refunded', 'cancelled'].includes(task?.status)) {
+      return task;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2500));
+  }
+        throw new Error('变高清等待超时，请稍后在出图记录里查看结果');
+};
 
 type TimeFilter = 'all' | 'today' | 'week' | 'month';
 
@@ -65,7 +83,7 @@ const getSinceValue = (filterValue: TimeFilter) => {
 export default function GalleryPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { activeStyleId, setActiveStyle, setCurrentReferenceImageId } = useActiveStyle();
+  const { activeStyleId, setActiveStyle, setProjectReferenceImage } = useActiveStyle();
   const toast = useToast();
   const [mode, setMode] = useState<ViewMode>('projects');
 
@@ -97,6 +115,7 @@ export default function GalleryPage() {
   const [deleteImageTarget, setDeleteImageTarget] = useState<string | null>(null);
   const [deleteProjectTarget, setDeleteProjectTarget] = useState<string | null>(null);
   const [addingSelectionImageId, setAddingSelectionImageId] = useState<string | null>(null);
+  const [upscalingImageId, setUpscalingImageId] = useState<string | null>(null);
 
   // ---- 图片放大预览 ----
   const [selectedImage, setSelectedImage] = useState<ImageAsset | null>(null);
@@ -325,16 +344,31 @@ export default function GalleryPage() {
   // ---- 设为当前参考图 ----
   const setAsCurrentImage = useCallback(
     async (image: ImageAsset) => {
-      const targetProjectId = selectedProject?.id || image.styleProjectId;
-      if (targetProjectId && targetProjectId !== activeStyleId) {
-        await setActiveStyle(targetProjectId);
+      if (!isReferenceSelectableRole(image.role)) {
+        toast.warn('这张图不能作为主参考图，请选择原图或提取单款');
+        return;
       }
-      setCurrentReferenceImageId(image.id);
-      setSelectedProject(null);
-      toast.success('已设为当前参考图');
-      navigate('/', { replace: true });
+      const targetProjectId = selectedProject?.id || image.styleProjectId;
+      if (!targetProjectId) {
+        toast.warn('图片没有归属款式，不能设为当前参考图');
+        return;
+      }
+      try {
+        await setProjectReferenceImage(targetProjectId, image.id);
+        if (targetProjectId !== activeStyleId) {
+          await setActiveStyle(targetProjectId);
+        }
+        setSelectedProject(null);
+        toast.success('已设为当前参考图');
+        navigate('/', { replace: true });
+      } catch (err: any) {
+        const status = err?.statusCode ?? err?.status;
+        if (status && status !== 401) {
+          toast.error(`设为当前参考图失败：${err?.message || '请稍后重试'}`);
+        }
+      }
     },
-    [activeStyleId, navigate, selectedProject, setActiveStyle, setCurrentReferenceImageId, toast],
+    [activeStyleId, navigate, selectedProject, setActiveStyle, setProjectReferenceImage, toast],
   );
 
   const addImageToSelectionBoard = useCallback(
@@ -346,11 +380,53 @@ export default function GalleryPage() {
           styleProjectId: selectedProject?.id || image.styleProjectId || undefined,
           note: `${IMAGE_ROLE_LABELS[image.role || ''] || image.category || '提取单款'} 单款`,
         });
-        toast.success('已加入选款看板');
+        toast.success('已加入选款打样');
       } catch (err: any) {
         toast.error(`加入选款失败：${err?.message || '请稍后重试'}`);
       } finally {
         setAddingSelectionImageId(null);
+      }
+    },
+    [selectedProject, toast],
+  );
+
+  const upscaleSelectedStyleImage = useCallback(
+    async (image: ImageAsset) => {
+      setUpscalingImageId(image.id);
+      try {
+        const res = await createTask({
+          feature: 'image_hd',
+          category: image.category && image.category !== '2x_hd' ? image.category : 'auto',
+          requirements: '对提取单款图做 2X AI 高清重绘；保持服装、人物、姿势、背景和构图不变，只增强清晰度、面料纹理、五官皮肤细节、缝线和褶皱。',
+          generationOptions: {
+            mode: 'image_hd',
+            userRequirements: '保持原图内容不变，只做 2X 高清增强。',
+          },
+          referenceImageId: image.id,
+          styleProjectId: selectedProject?.id || image.styleProjectId || undefined,
+        });
+        const task = unwrapApiData<any>(res);
+        if (!task?.id) throw new Error('变高清任务创建失败');
+        toast.info('已开始 AI 变高清，完成后会替换这张单款图');
+        const finished = await waitForTaskDone(task.id);
+        if (finished?.status !== 'succeeded' || !finished?.resultImage?.id) {
+          throw new Error(finished?.errorMessage || '变高清失败');
+        }
+        const replaceRes = await replaceImageFile(image.id, finished.resultImage.id);
+        const updated = unwrapApiData<ImageAsset>(replaceRes);
+        setSelectedProject((project) => {
+          if (!project) return project;
+          return {
+            ...project,
+            images: (project.images || []).map((item) => (item.id === image.id ? { ...item, ...updated } : item)),
+          };
+        });
+        setImages((items) => items.map((item) => (item.id === image.id ? { ...item, ...updated } : item)));
+        toast.success('这张提取单款已变高清并替换原图');
+      } catch (err: any) {
+        toast.error(`变高清失败：${err?.message || '请稍后重试'}`);
+      } finally {
+        setUpscalingImageId(null);
       }
     },
     [selectedProject, toast],
@@ -386,13 +462,13 @@ export default function GalleryPage() {
       {/* ============ 顶部标题 + 视图切换 ============ */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-950">项目 / 图片库</h1>
-          <p className="mt-1 text-sm text-slate-500">管理款式项目、查看所有图片。</p>
+          <h1 className="text-2xl font-bold text-slate-950">我的款</h1>
+          <p className="mt-1 text-sm text-slate-500">从母款图、单款图到选款打样，沉淀每个款的完整过程。</p>
         </div>
         <div className="flex items-center gap-1 rounded-xl bg-white/70 p-1 shadow-sm ring-1 ring-slate-200/70">
           {([
-            { key: 'projects' as const, label: '项目视图' },
-            { key: 'images' as const, label: '全部图片' },
+            { key: 'projects' as const, label: '款式卡片' },
+            { key: 'images' as const, label: '素材池' },
           ]).map((opt) => (
             <button
               key={opt.key}
@@ -409,6 +485,8 @@ export default function GalleryPage() {
           ))}
         </div>
       </div>
+
+      <StyleFlowProgress current="reference" compact />
 
       {/* ============ 筛选区：搜索 + 时间 + 总数 ============ */}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/60 bg-white/65 p-3 shadow-sm backdrop-blur">
@@ -453,28 +531,30 @@ export default function GalleryPage() {
           ))}
         </div>
         <div className="text-sm text-slate-500 whitespace-nowrap">
-          {mode === 'projects' ? `共 ${projectsTotal} 个项目` : `共 ${imagesTotal} 张图片`}
+          {mode === 'projects' ? `共 ${projectsTotal} 个款式` : `共 ${imagesTotal} 张素材`}
         </div>
       </div>
 
-      {/* ============ 项目视图 ============ */}
+      {/* ============ 款式卡片视图 ============ */}
       {mode === 'projects' && (
         <section className="space-y-4">
           {projectsLoading ? (
             <div className="card flex items-center justify-center py-16 text-slate-500">
               <Loader2 size={24} className="mr-2 animate-spin text-blue-500" />
-              正在加载项目...
+              正在加载款式...
             </div>
           ) : projects.length === 0 ? (
             <div className="card py-16 text-center">
               <FolderOpen size={48} className="mx-auto mb-4 text-slate-300" />
               <p className="text-slate-500">
-                {projectQuery.trim() || timeFilter !== 'all' ? '没有匹配的项目。' : '还没有项目，在首页创建项目后开始。'}
+                {projectQuery.trim() || timeFilter !== 'all'
+                  ? '没有匹配的款式。'
+                  : '还没有款式。先生成或上传母款图，系统会把图片、任务和打样资料沉淀到同一个款式里。'}
               </p>
             </div>
           ) : (
             <>
-              <div className="card-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="card-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 {projects.map((project) => (
                   <div key={project.id} className="animate-card-enter">
                     <ProjectCard
@@ -494,14 +574,14 @@ export default function GalleryPage() {
                 total={projectsTotal}
                 pageSize={PROJECT_PAGE_SIZE}
                 onPageChange={setProjectPage}
-                totalLabel="个项目"
+                totalLabel="个款式"
               />
             </>
           )}
         </section>
       )}
 
-      {/* ============ 全部图片视图 ============ */}
+      {/* ============ 全部素材视图 ============ */}
       {mode === 'images' && (
         <section className="space-y-4">
           <div className="flex items-center gap-2 flex-wrap">
@@ -527,13 +607,13 @@ export default function GalleryPage() {
           {imagesLoading ? (
             <div className="card py-16 text-center">
               <Loader2 size={32} className="mx-auto mb-4 animate-spin text-blue-500" />
-              <p className="text-slate-500">正在加载图片...</p>
+              <p className="text-slate-500">正在加载素材...</p>
             </div>
           ) : images.length === 0 ? (
             <div className="card py-16 text-center">
               <ImageIcon size={48} className="mx-auto mb-4 text-slate-300" />
               <p className="text-slate-500">
-                {imageQuery.trim() || timeFilter !== 'all' || filter !== 'all' ? '没有匹配的图片。' : '暂无图片。'}
+                {imageQuery.trim() || timeFilter !== 'all' || filter !== 'all' ? '没有匹配的素材。' : '暂无素材。'}
               </p>
             </div>
           ) : (
@@ -575,7 +655,9 @@ export default function GalleryPage() {
         onDeleteImage={handleDeleteImage}
         onSetAsCurrentImage={setAsCurrentImage}
         onAddToSelectionBoard={addImageToSelectionBoard}
+        onUpscaleImage={upscaleSelectedStyleImage}
         addingSelectionImageId={addingSelectionImageId}
+        upscalingImageId={upscalingImageId}
         onEnterWorkbench={enterWorkbench}
       />
 

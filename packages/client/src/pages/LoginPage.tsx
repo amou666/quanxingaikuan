@@ -42,25 +42,36 @@ function extractErrorMessage(err: unknown): string {
 }
 
 export default function LoginPage() {
-  const { login: ctxLogin, refreshUser: ctxRefreshUser } = useAuth();
+  const { login: ctxLogin, register: ctxRegister, refreshUser: ctxRefreshUser } = useAuth();
   const navigate = useNavigate();
-  const [phone, setPhone] = useState('13800000000');
-  const [code, setCode] = useState('000000');
+  const showTestLogin = import.meta.env.DEV || import.meta.env.VITE_SHOW_TEST_LOGIN === 'true';
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [account, setAccount] = useState(showTestLogin ? '13800000000' : '');
+  const [password, setPassword] = useState(showTestLogin ? '000000' : '');
+  const [nickname, setNickname] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleLogin = async () => {
-    const trimmedPhone = phone.trim();
-    const trimmedCode = code.trim();
+    const trimmedAccount = account.trim();
+    const trimmedPassword = password.trim();
 
-    if (!trimmedPhone || !trimmedCode) {
-      setError('请输入手机号和验证码');
+    if (!trimmedAccount || !trimmedPassword) {
+      setError('请输入账号和密码');
+      return;
+    }
+    if (mode === 'register' && trimmedPassword.length < 6) {
+      setError('密码至少 6 位');
       return;
     }
     setLoading(true);
     setError('');
     try {
-      await ctxLogin(trimmedPhone, trimmedCode);
+      if (mode === 'register') {
+        await ctxRegister(trimmedAccount, trimmedPassword, nickname.trim() || undefined);
+      } else {
+        await ctxLogin(trimmedAccount, trimmedPassword);
+      }
       // login 成功后 refreshUser 确保 localStorage token 写入 + user state 同步
       await ctxRefreshUser();
       // 用 navigate 而非 window.location.assign：保留 React 状态，App.tsx 的 !user 守卫会自然跳转
@@ -85,38 +96,71 @@ export default function LoginPage() {
           <p className="text-gray-500 mt-1">AI 服饰改款工作台</p>
         </div>
 
+        <div className="mb-5 grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-sm font-medium">
+          <button
+            type="button"
+            onClick={() => setMode('login')}
+            className={`rounded-lg py-2 transition ${mode === 'login' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'}`}
+          >
+            账号登录
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('register')}
+            className={`rounded-lg py-2 transition ${mode === 'register' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'}`}
+          >
+            注册账号
+          </button>
+        </div>
+
         {/* Form */}
         <div className="space-y-4">
+          {mode === 'register' && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                昵称
+              </label>
+              <input
+                type="text"
+                className="input"
+                value={nickname}
+                onChange={(e) => setNickname(e.target.value)}
+                placeholder="可选，例如 老板A"
+                disabled={loading}
+                autoComplete="nickname"
+              />
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              手机号
+              账号
             </label>
             <input
-              type="tel"
+              type="text"
               className="input"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="请输入手机号"
+              value={account}
+              onChange={(e) => setAccount(e.target.value)}
+              placeholder="请输入账号 / 手机号"
               disabled={loading}
-              autoComplete="tel"
+              autoComplete="username"
             />
           </div>
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              验证码
+              密码
             </label>
             <input
-              type="text"
+              type="password"
               className="input"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="请输入验证码"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="请输入密码"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !loading) handleLogin();
               }}
               disabled={loading}
-              autoComplete="one-time-code"
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
             />
           </div>
 
@@ -135,16 +179,18 @@ export default function LoginPage() {
             {loading ? (
               <span className="inline-flex items-center justify-center gap-2">
                 <Loader2 size={16} className="animate-spin" />
-                登录中...
+                {mode === 'register' ? '注册中...' : '登录中...'}
               </span>
             ) : (
-              '验证码登录'
+              mode === 'register' ? '注册并进入' : '登录'
             )}
           </button>
 
-          <p className="text-xs text-gray-400 text-center mt-4">
-            开发版默认验证码为 000000，新用户自动赠送 30 积分。
-          </p>
+          {showTestLogin && (
+            <p className="text-xs text-gray-400 text-center mt-4">
+              测试账号：13800000000 / 000000。新用户注册自动赠送初始积分。
+            </p>
+          )}
         </div>
       </div>
     </main>

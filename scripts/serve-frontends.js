@@ -3,7 +3,13 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const apiTarget = { host: '127.0.0.1', port: 4000 };
+const apiTarget = {
+  host: process.env.API_HOST || '127.0.0.1',
+  port: Number(process.env.API_PORT || process.env.SERVER_PORT || 4000),
+};
+const listenHost = process.env.HOST || '127.0.0.1';
+const clientPort = Number(process.env.CLIENT_PORT || 5173);
+const adminPort = Number(process.env.ADMIN_PORT || 5174);
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -101,10 +107,11 @@ function createServer(distDir, port, name) {
     });
   });
 
-  server.listen(port, '127.0.0.1', () => {
-    console.log(`${name} listening on http://127.0.0.1:${port}`);
+  server.listen(port, listenHost, () => {
+    console.log(`${name} listening on http://${listenHost}:${port}`);
+    console.log(`${name} proxy /api and /uploads to http://${apiTarget.host}:${apiTarget.port}`);
   });
 }
 
-createServer(path.join(root, 'packages', 'client', 'dist'), 5173, 'Client');
-createServer(path.join(root, 'packages', 'admin', 'dist'), 5174, 'Admin');
+createServer(path.join(root, 'packages', 'client', 'dist'), clientPort, 'Client');
+createServer(path.join(root, 'packages', 'admin', 'dist'), adminPort, 'Admin');

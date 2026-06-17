@@ -57,6 +57,7 @@ interface GenerationHistoryContextValue {
 // ─── Context ──────────────────────────────────────────────
 
 const STORAGE_KEY_PREFIX = 'fashion_generation_history_';
+const MAX_HISTORY_RECORDS = 24;
 
 const GenerationHistoryContext = createContext<GenerationHistoryContextValue>({
   history: [],
@@ -100,7 +101,7 @@ export function GenerationHistoryProvider({ children }: { children: ReactNode })
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            setHistory(parsed);
+            setHistory(parsed.slice(0, MAX_HISTORY_RECORDS));
           }
         }
       } catch {
@@ -123,7 +124,7 @@ export function GenerationHistoryProvider({ children }: { children: ReactNode })
   }, [history, storageKey]);
 
   const addRecord = useCallback((record: GenerationRecord) => {
-    setHistory((prev) => [record, ...prev]);
+    setHistory((prev) => [record, ...prev.filter((item) => item.id !== record.id)].slice(0, MAX_HISTORY_RECORDS));
   }, []);
 
   const clearHistory = useCallback(() => {

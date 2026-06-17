@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
+import { ApiKeyVaultService } from '../common/api-key-vault.service';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
@@ -15,6 +16,8 @@ type AiProviderConfig = {
   model: string;
 };
 
+class NoImageCandidateError extends Error {}
+
 @Injectable()
 export class AiClientService {
   private readonly logger = new Logger(AiClientService.name);
@@ -22,20 +25,24 @@ export class AiClientService {
   private static readonly IMAGE_TIMEOUT_MS = 180_000;
   private static readonly DOWNLOAD_TIMEOUT_MS = 60_000;
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private apiKeyVault: ApiKeyVaultService,
+  ) {}
 
-  private resolveProviderConfig(kind: 'vision' | 'image'): AiProviderConfig {
+  private async resolveProviderConfig(kind: 'vision' | 'image', userId?: number): Promise<AiProviderConfig> {
     const prefix = kind === 'vision' ? 'VISION' : 'IMAGE';
     const explicitProvider = this.normalizeProvider(process.env[`${prefix}_PROVIDER`]);
     const explicitBaseUrl = process.env[`${prefix}_BASE_URL`];
     const explicitApiKey = process.env[`${prefix}_API_KEY`];
 
     if (explicitProvider) {
+      const baseUrl = explicitBaseUrl || this.defaultBaseUrlForProvider(explicitProvider);
       return {
         provider: explicitProvider,
-        baseUrl: explicitBaseUrl || this.defaultBaseUrlForProvider(explicitProvider),
-        apiKey: explicitApiKey || this.defaultApiKeyForProvider(explicitProvider),
-        endpoint: this.defaultEndpointForProvider(explicitProvider, kind),
+        baseUrl,
+        apiKey: await this.apiKeyForProvider(explicitProvider, explicitApiKey || this.defaultApiKeyForProvider(explicitProvider), userId),
+        endpoint: this.defaultEndpointForProvider(explicitProvider, kind, baseUrl),
         model: this.defaultModelForProvider(explicitProvider, kind),
       };
     }
@@ -45,7 +52,7 @@ export class AiClientService {
       return {
         provider,
         baseUrl: explicitBaseUrl || this.defaultBaseUrlForProvider(provider),
-        apiKey: explicitApiKey || this.defaultApiKeyForProvider(provider),
+        apiKey: await this.apiKeyForProvider(provider, explicitApiKey || this.defaultApiKeyForProvider(provider), userId),
         endpoint: this.defaultEndpointForProvider(provider, kind, explicitBaseUrl),
         model: this.defaultModelForProvider(provider, kind),
       };
@@ -53,42 +60,46 @@ export class AiClientService {
 
     if (kind === 'vision') {
       if (process.env.APIYI_API_KEY) {
+        const baseUrl = this.defaultBaseUrlForProvider('apiyi');
         return {
           provider: 'apiyi',
-          baseUrl: this.defaultBaseUrlForProvider('apiyi'),
-          apiKey: process.env.APIYI_API_KEY,
-          endpoint: this.defaultEndpointForProvider('apiyi', kind),
+          baseUrl,
+          apiKey: await this.apiKeyForProvider('apiyi', process.env.APIYI_API_KEY, userId),
+          endpoint: this.defaultEndpointForProvider('apiyi', kind, baseUrl),
           model: this.defaultModelForProvider('apiyi', kind),
         };
       }
+      const baseUrl = this.defaultBaseUrlForProvider('toapis');
       return {
         provider: 'toapis',
-        baseUrl: this.defaultBaseUrlForProvider('toapis'),
-        apiKey: process.env.TOAPIS_API_KEY || '',
-        endpoint: this.defaultEndpointForProvider('toapis', kind),
+        baseUrl,
+        apiKey: await this.apiKeyForProvider('toapis', process.env.TOAPIS_API_KEY || '', userId),
+        endpoint: this.defaultEndpointForProvider('toapis', kind, baseUrl),
         model: this.defaultModelForProvider('toapis', kind),
       };
     }
 
     if (process.env.TOAPIS_API_KEY) {
+      const baseUrl = this.defaultBaseUrlForProvider('toapis');
       return {
         provider: 'toapis',
-        baseUrl: this.defaultBaseUrlForProvider('toapis'),
-        apiKey: process.env.TOAPIS_API_KEY,
-        endpoint: this.defaultEndpointForProvider('toapis', kind),
+        baseUrl,
+        apiKey: await this.apiKeyForProvider('toapis', process.env.TOAPIS_API_KEY, userId),
+        endpoint: this.defaultEndpointForProvider('toapis', kind, baseUrl),
         model: this.defaultModelForProvider('toapis', kind),
       };
     }
+    const baseUrl = this.defaultBaseUrlForProvider('apiyi');
     return {
       provider: 'apiyi',
-      baseUrl: this.defaultBaseUrlForProvider('apiyi'),
-      apiKey: process.env.APIYI_API_KEY || '',
-      endpoint: this.defaultEndpointForProvider('apiyi', kind),
+      baseUrl,
+      apiKey: await this.apiKeyForProvider('apiyi', process.env.APIYI_API_KEY || '', userId),
+      endpoint: this.defaultEndpointForProvider('apiyi', kind, baseUrl),
       model: this.defaultModelForProvider('apiyi', kind),
     };
   }
 
-  private async resolveActiveConfig(kind: 'vision' | 'image'): Promise<AiProviderConfig> {
+  private async resolveActiveConfig(kind: 'vision' | 'image', userId?: number): Promise<AiProviderConfig> {
     const type = kind === 'vision' ? 'vision' : 'image_generation';
     const model = await this.prisma.modelConfig.findFirst({
       where: { type, isEnabled: true },
@@ -96,7 +107,11 @@ export class AiClientService {
     });
 
     if (!model) {
-      return this.resolveProviderConfig(kind);
+      const configuredCount = await this.prisma.modelConfig.count({ where: { type } });
+      if (configuredCount > 0) {
+        throw new Error(`${kind === 'vision' ? 'AI 分析' : '生图'}模型未启用，请在后台模型设置中启用一个可用模型`);
+      }
+      return this.resolveProviderConfig(kind, userId);
     }
 
     const provider = this.normalizeProvider(model.provider) || this.providerFromBaseUrl(model.endpoint) || 'custom';
@@ -105,9 +120,29 @@ export class AiClientService {
       provider,
       baseUrl,
       endpoint: model.endpoint || this.defaultEndpointForProvider(provider, kind, baseUrl),
-      apiKey: this.defaultApiKeyForProvider(provider),
+      apiKey: await this.apiKeyForActiveModel(provider, kind, userId),
       model: this.normalizeModelNameForProvider(model.name, provider, kind),
     };
+  }
+
+  private async apiKeyForActiveModel(provider: AiProvider, kind: 'vision' | 'image', userId?: number) {
+    const userApiKey = await this.apiKeyVault.getUserApiKey(userId, provider);
+    if (userApiKey) return userApiKey;
+
+    const prefix = kind === 'vision' ? 'VISION' : 'IMAGE';
+    const scopedProvider = this.normalizeProvider(process.env[`${prefix}_PROVIDER`]);
+    const scopedApiKey = process.env[`${prefix}_API_KEY`];
+
+    if (scopedApiKey && (scopedProvider === provider || provider === 'custom')) {
+      return scopedApiKey;
+    }
+
+    return this.defaultApiKeyForProvider(provider);
+  }
+
+  private async apiKeyForProvider(provider: AiProvider, fallback: string, userId?: number) {
+    const userApiKey = await this.apiKeyVault.getUserApiKey(userId, provider);
+    return userApiKey || fallback;
   }
 
   private assertApiKey(config: AiProviderConfig, label: string) {
@@ -166,9 +201,14 @@ export class AiClientService {
   }
 
   private normalizeModelNameForProvider(model: string, provider: AiProvider, kind: 'vision' | 'image') {
-    if (kind === 'vision' && provider === 'apiyi' && model === 'nano_banana_2') return 'nano-banana-2';
-    if (kind === 'vision' && provider === 'toapis' && model === 'nano-banana-2') return 'nano_banana_2';
+    if (provider === 'apiyi' && model === 'nano_banana_2') return 'nano-banana-2';
+    if (provider === 'toapis' && model === 'nano-banana-2') return 'nano_banana_2';
     return model || this.defaultModelForProvider(provider, kind);
+  }
+
+  private isChatImageGenerationModel(config: AiProviderConfig) {
+    const model = config.model.toLowerCase();
+    return model.includes('banana');
   }
 
   private async fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs: number, label: string) {
@@ -201,6 +241,9 @@ export class AiClientService {
       modifiableParts: [],
       recommendedElements: [],
       recommendedColors: [],
+      stylingElements: ['简约鞋履', '干净配饰', '同色系基础搭配'],
+      modelSuggestions: ['AI判断适合人群', '自然真实商业模特', '松弛自然神态'],
+      sceneSuggestions: ['电商白底', '干净室内', '自然街拍'],
       summary: content?.trim().slice(0, 500) || 'Analysis failed',
     };
   }
@@ -286,6 +329,9 @@ export class AiClientService {
       elements: Array.isArray(normalized.elements) ? normalized.elements : [],
       modifiableParts: Array.isArray(normalized.modifiableParts) ? normalized.modifiableParts : [],
       recommendedElements: Array.isArray(normalized.recommendedElements) ? normalized.recommendedElements : [],
+      stylingElements: Array.isArray(normalized.stylingElements) ? normalized.stylingElements : [],
+      modelSuggestions: Array.isArray(normalized.modelSuggestions) ? normalized.modelSuggestions : [],
+      sceneSuggestions: Array.isArray(normalized.sceneSuggestions) ? normalized.sceneSuggestions : [],
       recommendedColors: Array.isArray(normalized.recommendedColors) && normalized.recommendedColors.length > 0
         ? normalized.recommendedColors.slice(0, 4)
         : [
@@ -298,12 +344,17 @@ export class AiClientService {
     };
   }
 
-  async getActiveModelName(kind: 'vision' | 'image') {
-    const config = await this.resolveActiveConfig(kind);
+  async getActiveModelName(kind: 'vision' | 'image', userId?: number) {
+    const config = await this.resolveActiveConfig(kind, userId);
     return config.model;
   }
 
-  async analyzeImage(imageDataUrl: string): Promise<any> {
+  async getActiveProviderName(kind: 'vision' | 'image', userId?: number) {
+    const config = await this.resolveActiveConfig(kind, userId);
+    return config.provider;
+  }
+
+  async analyzeImage(imageDataUrl: string, userId?: number): Promise<any> {
     const systemPrompt = `You are a professional fashion analyst. Analyze the clothing image and return a JSON object with the following structure. Return ONLY valid JSON, no markdown or extra text:
 {
   "category": "top|bottom|dress|set|outerwear|jumpsuit|underwear|accessory",
@@ -314,6 +365,9 @@ export class AiClientService {
   "elements": ["detail element 1", "detail element 2"],
   "modifiableParts": ["part that can be modified 1", "part 2"],
   "recommendedElements": ["recommended add-on element 1", "element 2"],
+  "stylingElements": ["matching item or styling element 1", "styling element 2", "styling element 3"],
+  "modelSuggestions": ["specific suitable model direction 1", "model direction 2"],
+  "sceneSuggestions": ["try-on scene 1", "try-on scene 2", "try-on scene 3"],
   "recommendedColors": [
     "中文名 / PANTONE xx-xxxx TCX",
     "中文名 / PANTONE xx-xxxx TCX",
@@ -331,7 +385,7 @@ Category decision rules:
 For recommendedColors, choose exactly 4 garment recolor options that suit the clothing category, material, original color, style, seasonality, and commercial appeal. Use Chinese color names (e.g. 酒红色, 雾霾蓝, 奶油白). Use only valid PANTONE Fashion, Home + Interiors TCX codes (format: xx-xxxx where xx is 11-19). Ensure the 4 colors are visually distinct from each other, not just slight shade variations. Avoid colors too close to the original color unless they create a useful commercial variant.`;
 
     try {
-      const config = await this.resolveActiveConfig('vision');
+      const config = await this.resolveActiveConfig('vision', userId);
       this.assertApiKey(config, 'Vision analysis');
 
       if (config.provider === 'toapis') {
@@ -349,7 +403,7 @@ For recommendedColors, choose exactly 4 garment recolor options that suit the cl
                 content: [
                   {
                     type: 'text',
-                    text: 'Analyze garment. Return JSON: {"category":"top|bottom|dress|set|outerwear|jumpsuit|underwear|accessory","silhouette":"","color":"","material":"","style":"","elements":[],"modifiableParts":[],"recommendedElements":[],"recommendedColors":["中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX"],"summary":""}. Use lower-case category. Return JSON only.',
+                    text: 'Analyze garment. Return JSON: {"category":"top|bottom|dress|set|outerwear|jumpsuit|underwear|accessory","silhouette":"","color":"","material":"","style":"","elements":[],"modifiableParts":[],"recommendedElements":[],"stylingElements":["搭配元素1","搭配元素2","搭配元素3"],"modelSuggestions":["具体模特建议1","具体模特建议2"],"sceneSuggestions":["上身场景1","上身场景2","上身场景3"],"recommendedColors":["中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX"],"summary":""}. Use lower-case category. Return JSON only.',
                   },
                   { type: 'image_url', image_url: { url: imageDataUrl } },
                 ],
@@ -412,7 +466,7 @@ For recommendedColors, choose exactly 4 garment recolor options that suit the cl
     }
   }
 
-  async analyzeFactoryParams(imageDataUrl: string, context?: any): Promise<any> {
+  async analyzeFactoryParams(imageDataUrl: string, context?: any, userId?: number): Promise<any> {
     const userContext = [
       context?.audience ? `适用人群：${context.audience}` : '',
       context?.sampleSize ? `样衣尺码：${context.sampleSize}` : '',
@@ -524,7 +578,7 @@ Return this JSON structure in Simplified Chinese:
 }`;
 
     try {
-      const config = await this.resolveActiveConfig('vision');
+      const config = await this.resolveActiveConfig('vision', userId);
       this.assertApiKey(config, 'Factory analysis');
       const response = await this.fetchWithTimeout(config.endpoint, {
         method: 'POST',
@@ -563,9 +617,9 @@ Return this JSON structure in Simplified Chinese:
     }
   }
 
-  async generateText(prompt: string, options: { maxTokens?: number; temperature?: number } = {}): Promise<string> {
+  async generateText(prompt: string, options: { maxTokens?: number; temperature?: number } = {}, userId?: number): Promise<string> {
     try {
-      const config = await this.resolveActiveConfig('vision');
+      const config = await this.resolveActiveConfig('vision', userId);
       this.assertApiKey(config, 'Text generation');
       const response = await this.fetchWithTimeout(config.endpoint, {
         method: 'POST',
@@ -602,6 +656,7 @@ Return this JSON structure in Simplified Chinese:
     referenceImageBase64: string,
     secondaryImageBase64?: string,
     outputOptions?: { size?: string; aspectRatio?: string },
+    userId?: number,
   ): Promise<string> {
     const referenceImages = secondaryImageBase64
       ? [referenceImageBase64, secondaryImageBase64]
@@ -610,8 +665,15 @@ Return this JSON structure in Simplified Chinese:
     const aspectRatio = outputOptions?.aspectRatio || '3:4';
 
     try {
-      const config = await this.resolveActiveConfig('image');
+      const config = await this.resolveActiveConfig('image', userId);
       this.assertApiKey(config, 'Image generation');
+
+      if (this.isChatImageGenerationModel(config)) {
+        return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config, {
+          size,
+          aspectRatio,
+        });
+      }
 
       // Try images/generations endpoint first
       const response = await this.fetchWithTimeout(config.endpoint, {
@@ -633,7 +695,7 @@ Return this JSON structure in Simplified Chinese:
       if (!response.ok) {
         const errText = await response.text();
         // Fallback to chat completions with image
-        if (response.status === 404 || secondaryImageBase64 || this.shouldFallbackToChatImageGeneration(response.status, errText)) {
+        if (response.status === 404 || this.shouldFallbackToChatImageGeneration(response.status, errText)) {
           return this.generateImageViaChat(prompt, referenceImageBase64, secondaryImageBase64, config, {
             size,
             aspectRatio,
@@ -643,16 +705,7 @@ Return this JSON structure in Simplified Chinese:
       }
 
       const data = await response.json() as any;
-
-      // Handle different response formats
-      if (data.data?.[0]?.b64_json) {
-        return data.data[0].b64_json;
-      }
-      if (data.data?.[0]?.url) {
-        return await this.downloadImageAsBase64(data.data[0].url);
-      }
-
-      throw new Error('Unexpected image generation response format');
+      return await this.extractImageBase64FromProviderResponse(data, 'Image generation');
     } catch (error) {
       this.logger.error(`Image generation failed: ${error.message}`);
       throw error;
@@ -663,7 +716,10 @@ Return this JSON structure in Simplified Chinese:
     const normalized = errorText.toLowerCase();
     return status === 400 && (
       normalized.includes('base64 image is not allowed') ||
-      normalized.includes('invalid request')
+      normalized.includes('image input is not supported') ||
+      normalized.includes('unsupported endpoint') ||
+      normalized.includes('unknown endpoint') ||
+      normalized.includes('not support image generation')
     );
   }
 
@@ -678,6 +734,77 @@ Return this JSON structure in Simplified Chinese:
     }
 
     return `data:${mimeType};base64,${base64}`;
+  }
+
+  private async extractImageBase64FromProviderResponse(data: any, label: string): Promise<string> {
+    const candidates: any[] = [];
+    const seen = new Set<any>();
+    const push = (value: any, depth = 0) => {
+      if (!value) return;
+      if (depth > 6) return;
+      if (Array.isArray(value)) {
+        value.forEach((item) => push(item, depth + 1));
+        return;
+      }
+      if (typeof value === 'object') {
+        if (seen.has(value)) return;
+        seen.add(value);
+      }
+      candidates.push(value);
+
+      if (typeof value === 'object') {
+        push(value.data, depth + 1);
+        push(value.images, depth + 1);
+        push(value.output, depth + 1);
+        push(value.result, depth + 1);
+        push(value.results, depth + 1);
+        push(value.content, depth + 1);
+        push(value.image, depth + 1);
+        push(value.output_image, depth + 1);
+        push(value.image_url, depth + 1);
+        push(value.url, depth + 1);
+        push(value.b64_json, depth + 1);
+        push(value.base64, depth + 1);
+        push(value.image_base64, depth + 1);
+      }
+    };
+
+    push(data?.data);
+    push(data?.images);
+    push(data?.output);
+    push(data?.result);
+    push(data?.image);
+    push(data?.image_url);
+    push(data?.url);
+
+    const message = data?.choices?.[0]?.message;
+    push(message?.content);
+    push(message?.images);
+    push(message?.image);
+
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string') {
+        const dataUrlMatch = candidate.match(/data:image\/[^;]+;base64,([A-Za-z0-9+/=]+)/);
+        if (dataUrlMatch) return dataUrlMatch[1];
+        if (/^[A-Za-z0-9+/=\s]+$/.test(candidate) && candidate.replace(/\s/g, '').length > 200) {
+          return candidate.replace(/\s/g, '');
+        }
+        const urlMatch = candidate.match(/https?:\/\/[^\s"')]+/i);
+        if (urlMatch) return await this.downloadImageAsBase64(urlMatch[0]);
+      }
+
+      if (candidate && typeof candidate === 'object') {
+        if (candidate.b64_json) return candidate.b64_json;
+        if (candidate.base64) return String(candidate.base64).replace(/^data:image\/[^;]+;base64,/, '');
+        if (candidate.image_base64) return String(candidate.image_base64).replace(/^data:image\/[^;]+;base64,/, '');
+        if (candidate.url) return await this.downloadImageAsBase64(candidate.url);
+        if (candidate.image_url?.url) return await this.downloadImageAsBase64(candidate.image_url.url);
+        if (candidate.image_url && typeof candidate.image_url === 'string') return await this.downloadImageAsBase64(candidate.image_url);
+      }
+    }
+
+    this.logger.warn(`${label} unexpected response keys: ${Object.keys(data || {}).join(',')}`);
+    throw new NoImageCandidateError(`Unexpected ${label.toLowerCase()} response format`);
   }
 
   private async generateImageViaChat(
@@ -734,6 +861,14 @@ Return this JSON structure in Simplified Chinese:
     }
 
     const data = await response.json() as any;
+    try {
+      return await this.extractImageBase64FromProviderResponse(data, 'Chat-based image generation');
+    } catch (error) {
+      if (!(error instanceof NoImageCandidateError)) {
+        throw error;
+      }
+      // Fall through to legacy text extraction for providers that wrap the URL in prose.
+    }
     const content = data.choices?.[0]?.message?.content || '';
 
     // Try to extract base64 or URL from response

@@ -31,6 +31,10 @@ function resolveCorsOrigins(): string[] {
     ...parseCsvEnv(process.env.ADMIN_ORIGIN),
   ];
 
+  if (process.env.NODE_ENV === 'production' && configuredOrigins.length > 0) {
+    return Array.from(new Set(configuredOrigins));
+  }
+
   return Array.from(new Set([...defaultCorsOrigins, ...configuredOrigins]));
 }
 

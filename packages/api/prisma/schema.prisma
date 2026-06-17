@@ -11,7 +11,10 @@ datasource db {
 
 model User {
   id            Int      @id @default(autoincrement())
-  phone         String   @unique
+  phone         String?  @unique
+  username      String?  @unique
+  passwordHash  String?
+  role          String   @default("user")
   nickname      String?
   status        String   @default("active")
   pointsBalance Int      @default(30)
@@ -26,8 +29,26 @@ model User {
   selectionItems SelectionItem[]
   competitorAnalyses CompetitorAnalysis[]
   sampleTasks   SampleTask[]
+  providerCredentials UserProviderCredential[]
 
   @@index([phone])
+  @@index([username])
+  @@index([role])
+}
+
+model UserProviderCredential {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  provider      String
+  apiKeyCipher  String
+  apiKeyPreview String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([provider])
 }
 
 // ============ Style Projects ============
@@ -77,6 +98,7 @@ model PointsTransaction {
 
   @@index([userId, createdAt])
   @@index([action])
+  @@unique([relatedTaskId, action])
 }
 
 // ============ Generation Task ============
@@ -99,6 +121,9 @@ model GenerationTask {
   generatedPrompt  String?
   resultImageId    String?
   modelUsed        String?
+  providerUsed     String?
+  externalJobId    String?
+  lockedAt         DateTime?
   errorMessage     String?
   generatedVariants String?
   genderGroup      String?
@@ -125,6 +150,10 @@ model Image {
   type           String
   originalName   String?
   filePath       String
+  thumbPath      String?
+  previewPath    String?
+  width          Int?
+  height         Int?
   category       String?
   analysisResult String?
   sourceTaskId   String?

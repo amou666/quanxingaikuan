@@ -7,6 +7,9 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspaces",
+    "dev:all": "node scripts/dev-all.js",
+    "dev:stop": "node scripts/dev-stop.js",
+    "dev:status": "node scripts/dev-status.js",
     "dev:api": "npm run dev -w @fashionai/api",
     "dev:client": "npm run dev -w @fashionai/client",
     "dev:admin": "npm run dev -w @fashionai/admin",
@@ -19,6 +22,7 @@
     "db:seed": "npm run db:seed -w @fashionai/api",
     "db:generate": "npm run db:generate -w @fashionai/api",
     "db:setup": "npm run db:migrate && npm run db:seed",
-    "start:api": "npm run start:prod -w @fashionai/api"
+    "start:api": "npm run start:prod -w @fashionai/api",
+    "serve:frontends": "node scripts/serve-frontends.js"
   }
 }

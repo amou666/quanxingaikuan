@@ -10,6 +10,8 @@ import { readFile, writeFile, mkdir, unlink } from 'fs/promises';
 import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { UPLOAD_ROOT } from '../common/upload-path';
+import { isReferenceSelectableRole } from '@fashionai/shared/src/constants';
+import { createImageDerivatives, removeImageFiles } from '../images/image-derivatives';
 
 const parseGenerationOptions = (value?: string | null): Record<string, any> | null => {
   if (!value) return null;
@@ -25,6 +27,15 @@ const stringifyGenerationOptions = (value?: Record<string, any> | null) => {
   if (!value || Object.keys(value).length === 0) return null;
   return JSON.stringify(value);
 };
+
+const isSampleViewFeature = (feature?: string | null) =>
+  feature === 'sample_style_view' || feature === 'sample_line_view';
+
+const isThreeViewLikeFeature = (feature?: string | null) =>
+  feature === 'three_view' || isSampleViewFeature(feature);
+
+const promptFeatureForTask = (feature: string) =>
+  isThreeViewLikeFeature(feature) ? 'three_view' : feature;
 
 const formatGenerationFailure = (errorMessage?: string | null) => {
   const normalized = String(errorMessage || '').toLowerCase();
@@ -76,7 +87,7 @@ export class GenerationService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
-    this.taskQueue.setHandler((taskId) => this.processGeneration(taskId));
+    this.taskQueue.setHandler((taskId, context) => this.processGeneration(taskId, context));
   }
 
   // ============ Task CRUD ============
@@ -92,15 +103,29 @@ export class GenerationService implements OnModuleInit {
     if (!refImage) {
       throw new BadRequestException('参考图不存在');
     }
+    const allowThreeViewAsThreeViewReference = isThreeViewLikeFeature(dto.feature) && refImage.role === 'three_view';
+    const allowModelAsTryOnReference = dto.feature === 'try_on' && refImage.role === 'model_reference';
+    if (!isReferenceSelectableRole(refImage.role) && !allowThreeViewAsThreeViewReference && !allowModelAsTryOnReference) {
+      throw new BadRequestException('当前图片不能作为主参考图，请选择原图或提取单款');
+    }
 
     const styleProjectId = await this.resolveStyleProjectId(userId, dto.styleProjectId, refImage);
+    if (styleProjectId && refImage.styleProjectId && refImage.styleProjectId !== styleProjectId) {
+      throw new BadRequestException('参考图不属于当前项目，请重新选择');
+    }
 
-    if (dto.feature === 'fusion' && dto.secondaryImageId) {
+    if (dto.secondaryImageId) {
       const secImage = await this.prisma.image.findFirst({
         where: { id: dto.secondaryImageId, userId },
       });
       if (!secImage) {
         throw new BadRequestException('辅助参考图不存在');
+      }
+      if (styleProjectId && secImage.styleProjectId && secImage.styleProjectId !== styleProjectId) {
+        throw new BadRequestException('辅助参考图不属于当前项目，请重新上传');
+      }
+      if (dto.feature === 'try_on' && secImage.role !== 'model_reference') {
+        throw new BadRequestException('一键上身需要选择或上传模特图');
       }
     }
 
@@ -135,6 +160,7 @@ export class GenerationService implements OnModuleInit {
           requirements: dto.requirements || dto.generationOptions?.userRequirements || null,
           generationOptions: stringifyGenerationOptions(dto.generationOptions),
           status: 'queued',
+          lockedAt: null,
           pointsCost: cost,
           referenceImageId: dto.referenceImageId,
           secondaryImageId: dto.secondaryImageId || null,
@@ -197,20 +223,28 @@ export class GenerationService implements OnModuleInit {
       throw new BadRequestException('仅失败任务可退款');
     }
 
-    const existingRefund = await this.prisma.pointsTransaction.findFirst({
-      where: { relatedTaskId: id, action: 'task_refund' },
-    });
-    if (existingRefund) {
-      throw new BadRequestException('该任务已退款');
-    }
-
     await this.prisma.$transaction(async (tx) => {
-      const updatedUser = await tx.user.update({
-        where: { id: userId },
+      const claimed = await tx.generationTask.updateMany({
+        where: { id, userId, status: 'failed' },
+        data: { status: 'refunded', lockedAt: null },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('该任务已处理或已退款');
+      }
+
+      const updated = await tx.user.updateMany({
+        where: { id: userId, frozenPoints: { gte: task.pointsCost } },
         data: {
           pointsBalance: { increment: task.pointsCost },
           frozenPoints: { decrement: task.pointsCost },
         },
+      });
+      if (updated.count !== 1) {
+        throw new BadRequestException('任务冻结积分异常，请联系管理员处理');
+      }
+      const updatedUser = await tx.user.findUnique({
+        where: { id: userId },
+        select: { pointsBalance: true },
       });
 
       await tx.pointsTransaction.create({
@@ -218,15 +252,10 @@ export class GenerationService implements OnModuleInit {
           userId,
           action: 'task_refund',
           amount: task.pointsCost,
-          balanceAfter: updatedUser.pointsBalance,
+          balanceAfter: updatedUser?.pointsBalance ?? 0,
           description: `失败任务 ${id} 退款 ${task.pointsCost} 积分`,
           relatedTaskId: id,
         },
-      });
-
-      await tx.generationTask.update({
-        where: { id },
-        data: { status: 'refunded' },
       });
     });
 
@@ -249,7 +278,7 @@ export class GenerationService implements OnModuleInit {
       : this.suggestionPrompt.buildReshapeSuggestionsPrompt(dto);
 
     try {
-      const response = await this.aiClient.generateText(prompt);
+      const response = await this.aiClient.generateText(prompt, {}, userId);
       this.logger.log(`[aiAnalyzeVariants] AI 返回前 500 字: ${response?.substring(0, 500)}`);
 
       let variants: string[] = [];
@@ -338,7 +367,7 @@ export class GenerationService implements OnModuleInit {
       try { analysis = JSON.parse(image.analysisResult); } catch { analysis = {}; }
     } else {
       const imageBase64 = await this.readImageAsBase64(image);
-      analysis = await this.aiClient.analyzeImage(`data:${image.mimeType || 'image/jpeg'};base64,${imageBase64}`);
+      analysis = await this.aiClient.analyzeImage(`data:${image.mimeType || 'image/jpeg'};base64,${imageBase64}`, userId);
       await this.prisma.image.update({
         where: { id: image.id },
         data: { analysisResult: JSON.stringify(analysis) },
@@ -361,7 +390,7 @@ export class GenerationService implements OnModuleInit {
 }`;
 
     try {
-      const response = await this.aiClient.generateText(prompt);
+      const response = await this.aiClient.generateText(prompt, {}, userId);
       const cleaned = response.replace(/```(?:json)?\s*/gi, '').replace(/```\s*/g, '').trim();
       const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
@@ -432,11 +461,11 @@ export class GenerationService implements OnModuleInit {
 
   // ============ Core Generation Pipeline ============
 
-  private async processGeneration(taskId: string) {
+  private async processGeneration(taskId: string, context: { finalAttempt?: boolean } = {}) {
     try {
       const claimed = await this.prisma.generationTask.updateMany({
         where: { id: taskId, status: 'queued' },
-        data: { status: 'processing' },
+        data: { status: 'processing', lockedAt: new Date() },
       });
       if (claimed.count !== 1) {
         this.logger.warn(`Task ${taskId} was not queued when picked; skipping duplicate worker claim`);
@@ -458,10 +487,10 @@ export class GenerationService implements OnModuleInit {
       const refBase64 = await this.readImageAsBase64(task.referenceImage);
       const refBase64ForAnalysis = `data:${task.referenceImage.mimeType || 'image/jpeg'};base64,${refBase64}`;
 
-      // 2. 读辅助参考图（fusion / add_element）
+      // 2. 读辅助参考图（fusion / add_element / three_view 领标 / try_on 模特图）
       let secondaryBase64: string | null = null;
       let secondaryBase64DataUrl: string | null = null;
-      if ((task.feature === 'fusion' || task.feature === 'add_element') && task.secondaryImage) {
+      if ((task.feature === 'fusion' || task.feature === 'add_element' || task.feature === 'try_on' || isThreeViewLikeFeature(task.feature)) && task.secondaryImage) {
         secondaryBase64 = await this.readImageAsBase64(task.secondaryImage);
         secondaryBase64DataUrl = `data:${task.secondaryImage.mimeType || 'image/jpeg'};base64,${secondaryBase64}`;
       }
@@ -472,7 +501,7 @@ export class GenerationService implements OnModuleInit {
         try { analysis = JSON.parse(task.referenceImage.analysisResult); } catch { analysis = {}; }
       } else {
         try {
-          analysis = await this.aiClient.analyzeImage(refBase64ForAnalysis);
+          analysis = await this.aiClient.analyzeImage(refBase64ForAnalysis, task.userId);
           await this.prisma.image.update({
             where: { id: task.referenceImageId },
             data: { analysisResult: JSON.stringify(analysis) },
@@ -490,7 +519,7 @@ export class GenerationService implements OnModuleInit {
           try { secondaryAnalysis = JSON.parse(task.secondaryImage!.analysisResult); } catch { secondaryAnalysis = {}; }
         } else {
           try {
-            secondaryAnalysis = await this.aiClient.analyzeImage(secondaryBase64DataUrl);
+            secondaryAnalysis = await this.aiClient.analyzeImage(secondaryBase64DataUrl, task.userId);
           } catch (error: any) {
             this.logger.warn(`Secondary analysis unavailable for task ${taskId}; continuing without it: ${error?.message || 'unknown error'}`);
             secondaryAnalysis = {};
@@ -508,11 +537,12 @@ export class GenerationService implements OnModuleInit {
         ? { ...analysis, category: effectiveCategory }
         : analysis;
       const promptOptions = {
-        feature: task.feature,
+        feature: promptFeatureForTask(task.feature),
         category: effectiveCategory,
         material: task.material || undefined,
         salesGoal: task.salesGoal || undefined,
         requirements: task.requirements || undefined,
+        genderGroup: task.genderGroup || undefined,
         generationOptions: generationOptions || undefined,
         analysis: promptAnalysis,
         secondaryAnalysis,
@@ -520,37 +550,42 @@ export class GenerationService implements OnModuleInit {
 
       if (task.feature === 'series') {
         const prompts = this.promptBuilder.buildForSeries(promptOptions);
-        const imageModelUsed = await this.aiClient.getActiveModelName('image');
+        const imageModelUsed = await this.aiClient.getActiveModelName('image', task.userId);
+        const providerUsed = await this.aiClient.getActiveProviderName('image', task.userId);
         await this.prisma.generationTask.update({
           where: { id: taskId },
           data: {
             analysisResult: JSON.stringify(promptAnalysis),
             generatedPrompt: prompts.join('\n---\n'),
             modelUsed: imageModelUsed,
+            providerUsed,
           },
         });
 
         const results = await Promise.allSettled(
-          prompts.map((prompt) => this.aiClient.generateImage(prompt, refBase64)),
+          prompts.map((prompt) => this.aiClient.generateImage(prompt, refBase64, undefined, undefined, task.userId)),
         );
 
         for (const result of results) {
           if (result.status === 'fulfilled') {
             const resultImage = await this.saveGeneratedImage(result.value, task.userId, effectiveCategory, taskId, task.styleProjectId, 'generated_canvas');
-            await this.completeTask(taskId, resultImage.id, task.userId, task.pointsCost);
+            const accepted = await this.completeTask(taskId, resultImage.id, task.userId, task.pointsCost);
+            if (!accepted) await this.discardGeneratedImage(resultImage.id, task.userId);
             return;
           }
         }
         throw new Error('All series generation attempts failed');
       } else {
         const prompt = this.promptBuilder.build(promptOptions);
-        const imageModelUsed = await this.aiClient.getActiveModelName('image');
+        const imageModelUsed = await this.aiClient.getActiveModelName('image', task.userId);
+        const providerUsed = await this.aiClient.getActiveProviderName('image', task.userId);
         await this.prisma.generationTask.update({
           where: { id: taskId },
           data: {
             analysisResult: JSON.stringify(promptAnalysis),
             generatedPrompt: prompt,
             modelUsed: imageModelUsed,
+            providerUsed,
           },
         });
 
@@ -558,20 +593,38 @@ export class GenerationService implements OnModuleInit {
           prompt,
           refBase64,
           secondaryBase64 ?? undefined,
-          task.feature === 'three_view' ? { size: '1024x576', aspectRatio: '16:9' } : undefined,
+          isThreeViewLikeFeature(task.feature) ? { size: '1024x576', aspectRatio: '16:9' } : undefined,
+          task.userId,
         );
+        const resultRole = task.feature === 'model_asset'
+          ? 'model_reference'
+          : isThreeViewLikeFeature(task.feature)
+            ? 'three_view'
+            : 'generated_canvas';
         const resultImage = await this.saveGeneratedImage(
           imageBase64,
           task.userId,
           effectiveCategory,
           taskId,
           task.styleProjectId,
-          task.feature === 'three_view' ? 'three_view' : 'generated_canvas',
+          resultRole,
         );
-        await this.completeTask(taskId, resultImage.id, task.userId, task.pointsCost);
+        const accepted = await this.completeTask(taskId, resultImage.id, task.userId, task.pointsCost);
+        if (!accepted) await this.discardGeneratedImage(resultImage.id, task.userId);
       }
     } catch (error) {
       this.logger.error(`Generation failed for task ${taskId}: ${error.message}`);
+      if (context.finalAttempt === false) {
+        await this.prisma.generationTask.updateMany({
+          where: { id: taskId, status: 'processing' },
+          data: {
+            status: 'queued',
+            lockedAt: null,
+            errorMessage: formatGenerationFailure(error.message).slice(0, 1000),
+          },
+        });
+        throw error;
+      }
       await this.failTask(taskId, error.message);
     }
   }
@@ -615,12 +668,17 @@ export class GenerationService implements OnModuleInit {
       await writeFile(fullPath, buffer);
     }
 
+    const derivatives = await createImageDerivatives(buffer, relativePath);
     const image = await this.prisma.image.create({
       data: {
         userId,
         type: 'generated',
         originalName: `generated_${filename}`,
         filePath: relativePath,
+        thumbPath: derivatives.thumbPath,
+        previewPath: derivatives.previewPath,
+        width: derivatives.width,
+        height: derivatives.height,
         category,
         sourceTaskId: taskId,
         styleProjectId: styleProjectId || null,
@@ -639,37 +697,51 @@ export class GenerationService implements OnModuleInit {
     return image;
   }
 
-  /**
-   * B1 修复：完成任务时记录真正的消费金额。
-   * 原代码 amount: 0 导致流水与冻结/退款不一致。
-   * 修正后：amount = -cost（与 freeze 一致：消费是余额减少），但 status 字段描述为 consume。
-   * 同时确保 frozenPoints 真正减 0（任务完成时冻结的积分已被消费）。
-   */
+  private async discardGeneratedImage(imageId: string, userId: number) {
+    const image = await this.prisma.image.findFirst({
+      where: { id: imageId, userId },
+      select: { id: true, filePath: true, thumbPath: true, previewPath: true },
+    });
+    if (!image) return;
+    await this.prisma.image.delete({ where: { id: image.id } }).catch(() => undefined);
+    await removeImageFiles([image.filePath, image.thumbPath, image.previewPath]);
+  }
+
   private async completeTask(taskId: string, resultImageId: string, userId: number, cost: number) {
-    await this.prisma.$transaction(async (tx) => {
-      const updatedUser = await tx.user.update({
-        where: { id: userId },
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.generationTask.updateMany({
+        where: { id: taskId, userId, status: 'processing' },
+        data: {
+          status: 'succeeded',
+          lockedAt: null,
+          resultImageId,
+        },
+      });
+      if (claimed.count !== 1) return false;
+
+      const settled = await tx.user.updateMany({
+        where: { id: userId, frozenPoints: { gte: cost } },
         data: { frozenPoints: { decrement: cost } },
+      });
+      if (settled.count !== 1) {
+        throw new Error(`任务 ${taskId} 冻结积分不足，无法完成结算`);
+      }
+      const updatedUser = await tx.user.findUnique({
+        where: { id: userId },
+        select: { pointsBalance: true },
       });
 
       await tx.pointsTransaction.create({
         data: {
           userId,
           action: 'task_consume',
-          amount: -cost,
-          balanceAfter: updatedUser.pointsBalance,
-          description: `任务 ${taskId.slice(-6)} 消费 ${cost} 积分`,
+          amount: 0,
+          balanceAfter: updatedUser?.pointsBalance ?? 0,
+          description: `任务 ${taskId.slice(-6)} 完成，确认消费已冻结的 ${cost} 积分`,
           relatedTaskId: taskId,
         },
       });
-
-      await tx.generationTask.update({
-        where: { id: taskId },
-        data: {
-          status: 'succeeded',
-          resultImageId,
-        },
-      });
+      return true;
     });
   }
 
@@ -678,12 +750,29 @@ export class GenerationService implements OnModuleInit {
     if (!task) return;
 
     await this.prisma.$transaction(async (tx) => {
-      const updatedUser = await tx.user.update({
-        where: { id: task.userId },
+      const claimed = await tx.generationTask.updateMany({
+        where: { id: taskId, status: 'processing' },
+        data: {
+          status: 'failed',
+          lockedAt: null,
+          errorMessage: formatGenerationFailure(errorMessage).slice(0, 1000),
+        },
+      });
+      if (claimed.count !== 1) return;
+
+      const refunded = await tx.user.updateMany({
+        where: { id: task.userId, frozenPoints: { gte: task.pointsCost } },
         data: {
           pointsBalance: { increment: task.pointsCost },
           frozenPoints: { decrement: task.pointsCost },
         },
+      });
+      if (refunded.count !== 1) {
+        throw new Error(`任务 ${taskId} 冻结积分不足，无法退款`);
+      }
+      const updatedUser = await tx.user.findUnique({
+        where: { id: task.userId },
+        select: { pointsBalance: true },
       });
 
       await tx.pointsTransaction.create({
@@ -691,17 +780,9 @@ export class GenerationService implements OnModuleInit {
           userId: task.userId,
           action: 'task_refund',
           amount: task.pointsCost,
-          balanceAfter: updatedUser.pointsBalance,
+          balanceAfter: updatedUser?.pointsBalance ?? 0,
           description: `任务 ${taskId.slice(-6)} 失败自动退款 ${task.pointsCost} 积分`,
           relatedTaskId: taskId,
-        },
-      });
-
-      await tx.generationTask.update({
-        where: { id: taskId },
-        data: {
-          status: 'failed',
-          errorMessage: formatGenerationFailure(errorMessage).slice(0, 1000),
         },
       });
     });

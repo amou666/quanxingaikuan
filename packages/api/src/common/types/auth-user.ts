@@ -4,8 +4,10 @@
  */
 export interface AuthenticatedUser {
   id: number;
-  phone: string;
+  phone?: string | null;
+  username?: string | null;
   nickname?: string | null;
+  role?: string | null;
   status?: string;
   pointsBalance?: number;
   frozenPoints?: number;

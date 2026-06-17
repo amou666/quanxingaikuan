@@ -1,5 +1,6 @@
 import { Check, FolderOpen } from 'lucide-react';
 import type { StyleProject } from '@fashionai/shared';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 interface ProjectGridProps {
   projects: StyleProject[];
@@ -51,9 +52,11 @@ export default function ProjectGrid({ projects, activeProjectId, loading, onOpen
             <div className="relative aspect-[3/4] bg-slate-100 overflow-hidden">
               {project.coverImage ? (
                 <img
-                  src={`/uploads/${project.coverImage.filePath}`}
+                  src={imageAssetUrl(project.coverImage, 'thumb')}
                   alt={project.name}
                   className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                  loading="lazy"
+                  decoding="async"
                   onError={(e) => {
                     (e.target as HTMLImageElement).style.display = 'none';
                   }}
@@ -63,6 +66,8 @@ export default function ProjectGrid({ projects, activeProjectId, loading, onOpen
                   src="/empty-image.svg"
                   alt="暂无图片"
                   className="h-full w-full object-cover"
+                  loading="lazy"
+                  decoding="async"
                 />
               )}
               {isActive && (

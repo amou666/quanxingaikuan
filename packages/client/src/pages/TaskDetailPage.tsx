@@ -3,7 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getTask, unwrapApiData } from '../api/client';
 import { useToast } from '../components/common/ToastProvider';
 import { usePolling } from '../hooks/usePolling';
-import { getFriendlyError } from '../utils/appErrors';
+import { getFriendlyError, getHttpStatus } from '../utils/appErrors';
+import { canExtractSingleFromFeature } from '../utils/extractableFeature';
+import { uploadUrl } from '../utils/imageUrl';
 import { FEATURE_CONFIGS } from '@fashionai/shared/src/constants';
 import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
 import BackButton from '../components/common/BackButton';
@@ -31,7 +33,7 @@ export default function TaskDetailPage() {
       setTask(unwrapApiData<any>(res));
     } catch (err: any) {
       // 404 任务不存在；其他错误提示
-      const status = err?.statusCode ?? err?.status;
+      const status = getHttpStatus(err);
       if (status === 404) {
         toast.warn('任务不存在或已删除');
       } else if (status && status !== 401) {
@@ -52,7 +54,7 @@ export default function TaskDetailPage() {
 
   const handleDownload = () => {
     if (!task?.resultImage) return;
-    const url = `/uploads/${task.resultImage.filePath}`;
+    const url = uploadUrl(task.resultImage.filePath);
     const a = document.createElement('a');
     a.href = url;
     a.download = `fashionai_${task.feature}_${Date.now()}.png`;
@@ -77,6 +79,7 @@ export default function TaskDetailPage() {
   }
 
   const featConfig = FEATURE_CONFIGS.find((f) => f.key === task.feature);
+  const canExtractSingle = canExtractSingleFromFeature(task.feature);
   const parsedAnalysis = (() => {
     if (!task.analysisResult) return null;
     try {
@@ -139,10 +142,10 @@ export default function TaskDetailPage() {
               <h3 className="text-sm font-medium text-gray-500 mb-2">参考图</h3>
               <div
                 className="aspect-[3/4] rounded-lg overflow-hidden bg-gray-100 cursor-zoom-in"
-                onClick={() => setZoomedImage(`/uploads/${task.referenceImage.filePath}`)}
+                onClick={() => setZoomedImage(uploadUrl(task.referenceImage.filePath))}
               >
                 <img
-                  src={`/uploads/${task.referenceImage.filePath}`}
+                  src={uploadUrl(task.referenceImage.filePath)}
                   alt="参考图"
                   className="w-full h-full object-cover"
                 />
@@ -154,10 +157,10 @@ export default function TaskDetailPage() {
               <h3 className="text-sm font-medium text-gray-500 mb-2">生成结果</h3>
               <div
                 className="aspect-[3/4] rounded-lg overflow-hidden bg-gray-100 cursor-zoom-in"
-                onClick={() => setZoomedImage(`/uploads/${task.resultImage.filePath}`)}
+                onClick={() => setZoomedImage(uploadUrl(task.resultImage.filePath))}
               >
                 <img
-                  src={`/uploads/${task.resultImage.filePath}`}
+                  src={uploadUrl(task.resultImage.filePath)}
                   alt="生成结果"
                   className="w-full h-full object-cover"
                 />
@@ -174,9 +177,11 @@ export default function TaskDetailPage() {
             <button onClick={handleDownload} className="btn btn-primary">
               <Download size={16} /> 下载图片
             </button>
-            <button onClick={() => navigate(`/workbench/${task.id}`)} className="btn btn-secondary">
-              <Scissors size={16} /> 提取单款
-            </button>
+            {canExtractSingle && (
+              <button onClick={() => navigate(`/workbench/${task.id}`)} className="btn btn-secondary">
+                <Scissors size={16} /> 提取单款
+              </button>
+            )}
           </>
         )}
         {task.status === 'failed' && (

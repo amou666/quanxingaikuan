@@ -1,10 +1,14 @@
-import { Injectable, BadRequestException, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, Logger, OnModuleInit } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'crypto';
+import { promisify } from 'util';
+
+const scrypt = promisify(scryptCallback);
 
 interface JwtPayload {
   sub: number;
-  phone: string;
+  account: string;
   iat?: number;
   exp?: number;
 }
@@ -73,6 +77,131 @@ export class AuthService implements OnModuleInit {
     }
   }
 
+  private normalizeAccount(account: string) {
+    return account.trim().toLowerCase();
+  }
+
+  private isPhone(value: string) {
+    return /^1[3-9]\d{9}$/.test(value);
+  }
+
+  private async hashPassword(password: string) {
+    const salt = randomBytes(16).toString('base64url');
+    const derived = await scrypt(password, salt, 64) as Buffer;
+    return `scrypt:${salt}:${derived.toString('base64url')}`;
+  }
+
+  private async verifyPassword(password: string, passwordHash?: string | null) {
+    if (!passwordHash) return false;
+    const [method, salt, expectedRaw] = passwordHash.split(':');
+    if (method !== 'scrypt' || !salt || !expectedRaw) return false;
+    const expected = Buffer.from(expectedRaw, 'base64url');
+    const actual = await scrypt(password, salt, expected.length) as Buffer;
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  }
+
+  private presentUser(user: any) {
+    return {
+      id: user.id,
+      phone: user.phone,
+      username: user.username,
+      nickname: user.nickname,
+      role: user.role,
+      status: user.status,
+      pointsBalance: user.pointsBalance,
+      frozenPoints: user.frozenPoints,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
+  }
+
+  private async signUser(user: any) {
+    const account = user.username || user.phone || String(user.id);
+    const token = await this.jwtService.signAsync({ sub: user.id, account } as JwtPayload);
+    return { user: this.presentUser(user), token };
+  }
+
+  async loginWithPassword(account: string, password: string) {
+    const normalized = this.normalizeAccount(account);
+    if (!normalized || !password) {
+      throw new BadRequestException('请输入账号和密码');
+    }
+    if (normalized.length > 64 || password.length > 64) {
+      throw new BadRequestException('账号或密码不正确');
+    }
+
+    let user = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { username: normalized },
+          { phone: account.trim() },
+        ],
+      },
+    });
+    if (!user) {
+      throw new BadRequestException('账号或密码不正确');
+    }
+    if (user.status !== 'active') {
+      throw new ForbiddenException('账号已被禁用，请联系管理员');
+    }
+
+    const ok = await this.verifyPassword(password, user.passwordHash);
+    if (!ok) {
+      throw new BadRequestException('账号或密码不正确');
+    }
+
+    return this.signUser(user);
+  }
+
+  async register(account: string, password: string, nickname?: string) {
+    const normalized = this.normalizeAccount(account);
+    if (!/^[a-z0-9_@.\-]{4,32}$/.test(normalized)) {
+      throw new BadRequestException('账号需为 4-32 位，可使用字母、数字、下划线、手机号或邮箱');
+    }
+    if (!password || password.length < 6 || password.length > 64) {
+      throw new BadRequestException('密码需为 6-64 位');
+    }
+
+    const existing = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { username: normalized },
+          ...(this.isPhone(normalized) ? [{ phone: normalized }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new BadRequestException('账号已存在');
+    }
+
+    const newPoints = parseInt(process.env.NEW_USER_POINTS || '30', 10);
+    const user = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          username: normalized,
+          phone: this.isPhone(normalized) ? normalized : null,
+          passwordHash: await this.hashPassword(password),
+          nickname: nickname?.trim() || `User_${normalized.slice(-4)}`,
+          pointsBalance: newPoints,
+        },
+      });
+
+      await tx.pointsTransaction.create({
+        data: {
+          userId: created.id,
+          action: 'register_gift',
+          amount: newPoints,
+          balanceAfter: newPoints,
+          description: `新用户注册赠送 ${newPoints} 积分`,
+        },
+      });
+      return created;
+    });
+
+    return this.signUser(user);
+  }
+
   async login(phone: string, code: string) {
     if (!phone || !/^1[3-9]\d{9}$/.test(phone)) {
       throw new BadRequestException('手机号格式不正确');
@@ -86,6 +215,7 @@ export class AuthService implements OnModuleInit {
       user = await this.prisma.user.create({
         data: {
           phone,
+          username: phone,
           nickname: `User_${phone.slice(-4)}`,
           pointsBalance: newPoints,
         },
@@ -101,21 +231,19 @@ export class AuthService implements OnModuleInit {
         },
       });
     }
+    if (user.status !== 'active') {
+      throw new ForbiddenException('账号已被禁用，请联系管理员');
+    }
 
-    const token = await this.jwtService.signAsync({ sub: user.id, phone: user.phone } as JwtPayload);
+    if (!user.username) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          username: phone,
+        },
+      });
+    }
 
-    return {
-      user: {
-        id: user.id,
-        phone: user.phone,
-        nickname: user.nickname,
-        status: user.status,
-        pointsBalance: user.pointsBalance,
-        frozenPoints: user.frozenPoints,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt,
-      },
-      token,
-    };
+    return this.signUser(user);
   }
 }

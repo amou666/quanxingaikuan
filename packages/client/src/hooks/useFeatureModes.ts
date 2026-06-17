@@ -35,6 +35,9 @@ export interface FeatureModesSnapshot {
   patternPosition: string;
   patternDescription: string;
   selectedPatternLibrary: string;
+  patternFusionMode: string;
+  patternIntensity: string;
+  addElementCostLevel: string;
   patternAttachMode: boolean;
   patternPlacement: PatternPlacement;
   silhouette: string;
@@ -63,20 +66,23 @@ const DEFAULTS: FeatureModesSnapshot = {
   changeMaterialSelection: [],
   requirements: '',
   selectedElements: [],
-  addElementMode: 'manual',
+  addElementMode: 'auto',
   addManualType: 'element',
   autoAddElementIntent: '',
   selectedAddElementQuick: '',
   autoAddElementSuggestions: [],
   addElementSuggestionLoading: false,
   patternSource: 'ai',
-  patternPosition: '胸前小图',
+  patternPosition: 'auto',
   patternDescription: '',
   selectedPatternLibrary: '',
+  patternFusionMode: 'auto',
+  patternIntensity: 'clear',
+  addElementCostLevel: 'normal',
   patternAttachMode: false,
   patternPlacement: { x: 50, y: 45, scale: 26 },
   silhouette: '',
-  reshapeMode: 'manual',
+  reshapeMode: 'auto',
   autoReshapeIntent: '',
   selectedAutoQuick: '',
   autoReshapeSuggestions: [],
@@ -133,6 +139,9 @@ export interface UseFeatureModesReturn extends FeatureModesSnapshot {
   setPatternPosition: FeatureModesSetter<'patternPosition'>;
   setPatternDescription: FeatureModesSetter<'patternDescription'>;
   setSelectedPatternLibrary: FeatureModesSetter<'selectedPatternLibrary'>;
+  setPatternFusionMode: FeatureModesSetter<'patternFusionMode'>;
+  setPatternIntensity: FeatureModesSetter<'patternIntensity'>;
+  setAddElementCostLevel: FeatureModesSetter<'addElementCostLevel'>;
   setPatternAttachMode: FeatureModesSetter<'patternAttachMode'>;
   setPatternPlacement: FeatureModesSetter<'patternPlacement'>;
   // ---- 改版型 ----
@@ -318,6 +327,9 @@ export function useFeatureModes(
     setPatternPosition: (v) => set('patternPosition', v),
     setPatternDescription: (v) => set('patternDescription', v),
     setSelectedPatternLibrary: (v) => set('selectedPatternLibrary', v),
+    setPatternFusionMode: (v) => set('patternFusionMode', v),
+    setPatternIntensity: (v) => set('patternIntensity', v),
+    setAddElementCostLevel: (v) => set('addElementCostLevel', v),
     setPatternAttachMode: (v) => set('patternAttachMode', v),
     setPatternPlacement: (v) => set('patternPlacement', v),
     setSilhouette: (v) => set('silhouette', v),

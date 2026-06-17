@@ -65,6 +65,21 @@ export const FEATURE_CONFIGS: FeatureConfig[] = [
     icon: 'Layers3',
   },
   {
+    key: 'model_asset',
+    label: '生成模特',
+    description: '按性别、地区、年龄、发型和风格生成可复用模特图。',
+    defaultPointsCost: 5,
+    icon: 'UserRound',
+    workbenchOnly: true,
+  },
+  {
+    key: 'try_on',
+    label: '一键上身',
+    description: '服装参考图 + 模特图，生成 2x2 四姿势上身组图。',
+    defaultPointsCost: 20,
+    icon: 'Camera',
+  },
+  {
     key: 'three_view',
     label: '三视图',
     description: '生成正面、侧面、背面的三视图，方便工厂打样。',
@@ -93,7 +108,16 @@ export const DEFAULT_FEATURE_PRICING: Array<{
   { featureKey: 'change_material', displayName: '换个材质',       description: '保留版型和颜色，将面料更换为指定材质',                      pointsCost: 10, sortOrder: 4 },
   { featureKey: 'fusion',          displayName: '两款合一',       description: '上传 A/B 两个款，控制参考比例后生成融合款',                pointsCost: 15, sortOrder: 5 },
   { featureKey: 'series',          displayName: '一键出爆款',     description: '围绕母款扩展走量款、直播款、高利润款、差异款',              pointsCost: 30, sortOrder: 6 },
-  { featureKey: 'three_view',      displayName: '三视图',         description: '生成正面、侧面、背面的三视图，方便工厂打样',                pointsCost: 10, sortOrder: 7 },
+  { featureKey: 'model_asset',     displayName: '生成模特',       description: '生成单张可复用的真实模特参考图，并保存到项目模特分类',        pointsCost: 5,  sortOrder: 7 },
+  { featureKey: 'try_on',          displayName: '一键上身',       description: '服装参考图 + 模特图，生成 2x2 四姿势模特上身组图',           pointsCost: 20, sortOrder: 8 },
+  { featureKey: 'image_hd',        displayName: '图片变高清',     description: '对提取单款图做 AI 高清重绘，并替换原图',                    pointsCost: 5,  sortOrder: 9 },
+  { featureKey: 'three_view',      displayName: '三视图',         description: '生成正面、侧面、背面的三视图，方便工厂打样',                pointsCost: 10, sortOrder: 10 },
+  { featureKey: 'sample_style_view', displayName: '打样包-款式三视图', description: '打样包中生成彩色款式三视图',                           pointsCost: 10, sortOrder: 11 },
+  { featureKey: 'sample_line_view',  displayName: '打样包-线稿三视图', description: '打样包中基于款式三视图生成黑白线稿三视图',                 pointsCost: 10, sortOrder: 12 },
+  { featureKey: 'sample_factory_data', displayName: '打样包-工艺单资料', description: '打样包中生成工艺说明、尺寸表和打样资料初稿',              pointsCost: 5,  sortOrder: 13 },
+  { featureKey: 'pattern_asset',   displayName: 'AI 生成图案素材', description: '在图案参考融合中生成可用于服装图案融合的素材图',             pointsCost: 5,  sortOrder: 14 },
+  { featureKey: 'selection_business_analysis', displayName: '选款综合分析', description: '选款看板中一次生成爆款评分、成本工艺风险和上架资料', pointsCost: 5, sortOrder: 20 },
+  { featureKey: 'selection_competitor', displayName: '选款竞品对比', description: '选款看板中上传竞品图，与原款逐项对比并给出改款建议', pointsCost: 5, sortOrder: 21 },
 ];
 
 // ============ Category Options ============
@@ -277,6 +301,16 @@ export const FEATURE_COPY: Record<string, { label: string; description: string; 
     description: '围绕母款扩展走量款、直播款、高利润款和差异卖点款。',
     hint: '适合老板选款',
   },
+  model_asset: {
+    label: '生成模特',
+    description: '生成单张可复用的真实模特图，后续可在项目模特分类里选择。',
+    hint: '适合上身参考',
+  },
+  try_on: {
+    label: '一键上身',
+    description: '用服装参考图和模特图生成 2x2 四姿势上身组图。',
+    hint: '适合上架素材',
+  },
   three_view: {
     label: '三视图',
     description: '生成正面、侧面、背面的三视图，方便工厂打样。',
@@ -291,7 +325,12 @@ export const FEATURE_LABELS: Record<string, string> = {
   change_material: '换个材质',
   fusion: '两款合一',
   series: '一键出爆款',
+  model_asset: '生成模特',
+  try_on: '一键上身',
+  image_hd: '图片变高清',
   three_view: '三视图',
+  sample_style_view: '打样包-款式三视图',
+  sample_line_view: '打样包-线稿三视图',
 };
 
 export const IMAGE_ROLE_LABELS: Record<string, string> = {
@@ -299,13 +338,23 @@ export const IMAGE_ROLE_LABELS: Record<string, string> = {
   reference: '参考图',
   secondary_reference: '辅助参考图',
   pattern_attached_reference: '图案吸附参考',
+  model_reference: '模特',
   generated_canvas: '生成画布',
   selected_style: '提取单款',
   three_view: '三视图',
   factory_sheet: '工厂参数',
 };
 
-export const REFERENCE_SELECTABLE_ROLES = new Set(['selected_style', 'reference']);
+export const REFERENCE_SELECTABLE_ROLES = new Set(['selected_style', 'reference', 'original']);
+export const MODEL_SELECTABLE_ROLES = new Set(['model_reference']);
+
+export function isReferenceSelectableRole(role?: string | null) {
+  return REFERENCE_SELECTABLE_ROLES.has(role || '');
+}
+
+export function isTwoXImage(image?: { originalName?: string | null; category?: string | null }) {
+  return image?.category === '2x_hd' || /^2X_/i.test(image?.originalName || '');
+}
 
 // ============ Helpers ============
 

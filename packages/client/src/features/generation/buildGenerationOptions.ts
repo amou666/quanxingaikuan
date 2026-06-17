@@ -13,6 +13,8 @@ export type BuildGenerationOptionsParams = {
   isChangeMaterial: boolean;
   isFusion: boolean;
   isSeries: boolean;
+  isModelAsset: boolean;
+  isTryOn: boolean;
   selectedColorFamily: string;
   targetColors: string[];
   autoReshapeIntent: string;
@@ -30,12 +32,30 @@ export type BuildGenerationOptionsParams = {
   selectedSeriesCostLevel: PromptOption;
   selectedSeriesHookType: PromptOption;
   selectedSeriesAssortment: PromptOption;
+  tryOnGender: string;
+  tryOnCountry: string;
+  tryOnAge: string;
+  tryOnHeight: string;
+  tryOnHairstyle: string;
+  tryOnSkinTone: string;
+  tryOnBodyType: string;
+  tryOnFaceShape: string;
+  tryOnModelStyle: string;
+  tryOnScene: string;
+  tryOnStylingElements: string[];
+  tryOnRealismDetails: string;
+  tryOnModelImageId?: string;
+  selectedSellingDirectionPrompts: string[];
   selectedElementLabels: string[];
+  selectedDetailPositionPrompts: string[];
+  selectedCraftCostPrompt: string;
   addManualType: AddElementManualType;
   patternSource: PatternSource;
   patternPosition: string;
   patternDescription: string;
   selectedPatternLibrary: string;
+  selectedPatternFusionPrompt: string;
+  selectedPatternIntensityPrompt: string;
   hasPatternReference: boolean;
   patternAttachMode: boolean;
   patternPlacement: PatternPlacement;
@@ -84,14 +104,45 @@ export function buildGenerationOptions(params: BuildGenerationOptionsParams): Ge
       if (params.selectedSeriesHookType.prompt) generationOptions.seriesHookType = params.selectedSeriesHookType.prompt;
       if (params.selectedSeriesAssortment.prompt) generationOptions.seriesAssortment = params.selectedSeriesAssortment.prompt;
     }
+  } else if (params.isModelAsset) {
+    generationOptions.mode = 'model_asset';
+    generationOptions.modelAsset = {
+      gender: params.tryOnGender || undefined,
+      country: params.tryOnCountry || undefined,
+      age: params.tryOnAge || undefined,
+      height: params.tryOnHeight || undefined,
+      hairstyle: params.tryOnHairstyle || undefined,
+      skinTone: params.tryOnSkinTone || undefined,
+      bodyType: params.tryOnBodyType || undefined,
+      faceShape: params.tryOnFaceShape || undefined,
+      modelStyle: params.tryOnModelStyle || undefined,
+      scene: params.tryOnScene || undefined,
+      realismDetails: params.tryOnRealismDetails || undefined,
+      userNotes: params.userRequirements || undefined,
+    };
+  } else if (params.isTryOn) {
+    generationOptions.mode = 'try_on_grid';
+    generationOptions.tryOn = {
+      modelImageId: params.tryOnModelImageId,
+      scene: params.tryOnScene || undefined,
+      stylingElements: params.tryOnStylingElements,
+      userNotes: params.userRequirements || undefined,
+      outputLayout: '2x2',
+      poseCount: 4,
+    };
   } else if (params.feature === 'add_element') {
     generationOptions.mode = 'manual';
+    generationOptions.sellingPointDirections = params.selectedSellingDirectionPrompts;
     generationOptions.elementLabels = params.selectedElementLabels;
+    generationOptions.detailPositions = params.selectedDetailPositionPrompts;
+    generationOptions.craftCostLevel = params.selectedCraftCostPrompt || undefined;
     generationOptions.addManualType = params.addManualType;
     generationOptions.patternSource = params.patternSource;
     generationOptions.patternPosition = params.patternPosition;
     generationOptions.patternDescription = params.patternDescription;
     generationOptions.selectedPattern = params.selectedPatternLibrary;
+    generationOptions.patternFusionMode = params.selectedPatternFusionPrompt || undefined;
+    generationOptions.patternIntensity = params.selectedPatternIntensityPrompt || undefined;
     generationOptions.hasPatternReference = params.hasPatternReference;
     generationOptions.patternAttachMode = params.patternAttachMode;
     generationOptions.patternPlacement = params.patternAttachMode ? params.patternPlacement : undefined;

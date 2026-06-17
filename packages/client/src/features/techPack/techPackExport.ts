@@ -1,5 +1,7 @@
 import { loadImage } from '../../utils/image';
 
+const MAX_SIZE_COLUMNS = 5;
+
 const FIELD_LABELS: Record<string, string> = {
   part: '部位',
   description: '说明',
@@ -150,7 +152,23 @@ export const getSizeSpec = (params: any) => params?.sizeSpec || params?.sizeSugg
 export const getSizeMeasurements = (params: any) =>
   toArray(getSizeSpec(params)?.measurements || getSizeSpec(params)?.actualMeasurements);
 
+export const limitSizeColumns = (sizes: unknown[]) =>
+  sizes
+    .map((size) => String(size))
+    .filter(Boolean)
+    .slice(0, MAX_SIZE_COLUMNS);
+
 export const getTechPackTextSections = (params: any, fallback?: { sampleSize?: string; sizeRange?: string }) => {
+  if (Array.isArray(params?.manualDetailSections)) {
+    const manualSections = params.manualDetailSections
+      .map((section: any) => {
+        if (Array.isArray(section)) return [String(section[0] || '').trim(), String(section[1] || '').trim()];
+        return [String(section?.title || '').trim(), String(section?.body || '').trim()];
+      })
+      .filter(([title, body]: [string, string]) => title && body);
+    if (manualSections.length > 0) return manualSections as Array<[string, string]>;
+  }
+
   const sizeSpec = getSizeSpec(params) || {};
   const measurements = getSizeMeasurements(params);
   const sizeText =
@@ -421,7 +439,8 @@ const drawProductionSampleSheet = async (options: TechPackBuildOptions) => {
   });
 
   const descY = topY + infoRows.length * rowH;
-  ctx.strokeRect(leftX, descY, leftW, 125);
+  const descH = 220;
+  ctx.strokeRect(leftX, descY, leftW, descH);
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(leftX + 1, descY + 1, leftW - 2, 36);
   ctx.fillStyle = '#111827';
@@ -435,10 +454,10 @@ const drawProductionSampleSheet = async (options: TechPackBuildOptions) => {
     descY + 68,
     leftW - 36,
     28,
-    3,
+    6,
   );
 
-  const imageY = descY + 125;
+  const imageY = descY + descH;
   const imageH = canvas.height - imageY - 58;
   ctx.strokeRect(leftX, imageY, leftW, imageH);
   ctx.fillStyle = '#f8fafc';
@@ -457,11 +476,13 @@ const drawProductionSampleSheet = async (options: TechPackBuildOptions) => {
   ctx.fillStyle = '#111827';
   ctx.font = 'bold 22px Arial, sans-serif';
   ctx.fillText(`号型表   单位：${editableSizeTable.unit || sizeSpec.unit || 'cm'}`, rightX + 16, sizeY + 28);
-  const sizeRange = Array.isArray(editableSizeTable.sizes) && editableSizeTable.sizes.length > 0
-    ? editableSizeTable.sizes
-    : Array.isArray(sizeSpec.sizeRange)
-      ? sizeSpec.sizeRange
-      : ['XS', 'S', 'M', 'L', 'XL'];
+  const sizeRange = limitSizeColumns(
+    Array.isArray(editableSizeTable.sizes) && editableSizeTable.sizes.length > 0
+      ? editableSizeTable.sizes
+      : Array.isArray(sizeSpec.sizeRange)
+        ? sizeSpec.sizeRange
+        : ['XS', 'S', 'M', 'L', 'XL'],
+  );
   const colW = (rightW - 150) / sizeRange.length;
   const tableY = sizeY + 54;
   ctx.font = '19px Arial, sans-serif';

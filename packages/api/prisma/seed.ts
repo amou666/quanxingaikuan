@@ -21,6 +21,14 @@ async function main() {
       isEnabled: false,
     },
     {
+      name: 'nano-banana-2',
+      provider: 'apiyi',
+      type: 'image_generation',
+      endpoint: 'https://api.apiyi.com/v1/chat/completions',
+      costPerCall: 5,
+      isEnabled: false,
+    },
+    {
       name: 'nano_banana_2',
       provider: 'toapis',
       type: 'vision',

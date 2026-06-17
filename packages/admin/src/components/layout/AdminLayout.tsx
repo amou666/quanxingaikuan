@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -9,7 +9,9 @@ import {
   Settings2,
   Coins,
   LogOut,
+  Menu,
   RefreshCw,
+  X,
 } from 'lucide-react';
 
 const navItems = [
@@ -23,44 +25,81 @@ const navItems = [
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
+  const [navOpen, setNavOpen] = useState(false);
   const handleLogout = () => {
     localStorage.removeItem('fashion_admin_token');
     window.location.reload();
   };
 
+  const sidebar = (
+    <aside className="flex h-full w-56 flex-shrink-0 flex-col bg-[#17202a] text-white">
+      <div className="border-b border-white/10 p-5">
+        <h1 className="text-lg font-bold">FashionAI 管理</h1>
+        <p className="text-xs text-slate-400">后台管理系统</p>
+      </div>
+      <nav className="flex-1 py-3">
+        {navItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.to === '/'}
+            onClick={() => setNavOpen(false)}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-5 py-3 text-sm transition-colors ${
+                isActive
+                  ? 'border-r-3 border-blue-500 bg-white/10 text-white'
+                  : 'text-slate-400 hover:bg-white/5 hover:text-white'
+              }`
+            }
+          >
+            <item.icon size={18} />
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
+    </aside>
+  );
+
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-screen overflow-hidden bg-gray-50">
       {/* 侧边栏 */}
-      <aside className="w-56 bg-[#17202a] text-white flex flex-col flex-shrink-0">
-        <div className="p-5 border-b border-white/10">
-          <h1 className="text-lg font-bold">FashionAI 管理</h1>
-          <p className="text-xs text-slate-400">后台管理系统</p>
-        </div>
-        <nav className="flex-1 py-3">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-5 py-3 text-sm transition-colors ${
-                  isActive
-                    ? 'text-white bg-white/10 border-r-3 border-blue-500'
-                    : 'text-slate-400 hover:text-white hover:bg-white/5'
-                }`
-              }
+      <div className="hidden md:block">{sidebar}</div>
+      {navOpen && (
+        <div className="fixed inset-0 z-50 md:hidden">
+          <button
+            type="button"
+            aria-label="关闭菜单"
+            className="absolute inset-0 bg-black/40"
+            onClick={() => setNavOpen(false)}
+          />
+          <div className="relative h-full w-64 max-w-[80vw]">
+            {sidebar}
+            <button
+              type="button"
+              aria-label="关闭菜单"
+              onClick={() => setNavOpen(false)}
+              className="absolute right-3 top-3 rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white"
             >
-              <item.icon size={18} />
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-      </aside>
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 主体 */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
-          <h2 className="text-lg font-semibold text-gray-900">管理后台</h2>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex flex-shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 py-3 md:px-6 md:py-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setNavOpen(true)}
+              className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-900 md:hidden"
+              aria-label="打开菜单"
+            >
+              <Menu size={20} />
+            </button>
+            <h2 className="truncate text-lg font-semibold text-gray-900">管理后台</h2>
+          </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => window.location.reload()}
@@ -78,7 +117,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             </button>
           </div>
         </header>
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
           {children}
         </main>
       </div>

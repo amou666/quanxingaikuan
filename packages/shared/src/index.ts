@@ -1,6 +1,18 @@
 // ============ Enums ============
 
-export type GenerationFeature = 'recolor' | 'reshape' | 'add_element' | 'change_material' | 'fusion' | 'series' | 'three_view';
+export type GenerationFeature =
+  | 'recolor'
+  | 'reshape'
+  | 'add_element'
+  | 'change_material'
+  | 'fusion'
+  | 'series'
+  | 'model_asset'
+  | 'try_on'
+  | 'image_hd'
+  | 'three_view'
+  | 'sample_style_view'
+  | 'sample_line_view';
 
 /**
  * 后台可配置的功能 key 列表（包含 'ai_analyze' 这种只触发、不入库的内部功能）。
@@ -14,7 +26,16 @@ export type PricedFeatureKey =
   | 'change_material'
   | 'fusion'
   | 'series'
-  | 'three_view';
+  | 'model_asset'
+  | 'try_on'
+  | 'image_hd'
+  | 'three_view'
+  | 'sample_style_view'
+  | 'sample_line_view'
+  | 'sample_factory_data'
+  | 'pattern_asset'
+  | 'selection_business_analysis'
+  | 'selection_competitor';
 
 export type TaskStatus = 'queued' | 'processing' | 'succeeded' | 'failed' | 'refunded' | 'cancelled';
 
@@ -40,8 +61,10 @@ export type ModelType = 'vision' | 'image_generation';
  */
 export interface UserSummary {
   id: number;
-  phone: string;
+  phone: string | null;
+  username?: string | null;
   nickname: string | null;
+  role?: string | null;
   status: string;
   pointsBalance: number;
   frozenPoints: number;
@@ -92,6 +115,10 @@ export interface ImageAsset {
   type: ImageType;
   originalName: string | null;
   filePath: string;
+  thumbPath?: string | null;
+  previewPath?: string | null;
+  width?: number | null;
+  height?: number | null;
   category: string | null;
   analysisResult: string | null;
   sourceTaskId: string | null;
@@ -163,6 +190,9 @@ export interface AnalysisResult {
   modifiableParts: string[];
   recommendedElements: string[];
   recommendedColors?: string[];
+  stylingElements?: string[];
+  modelSuggestions?: string[];
+  sceneSuggestions?: string[];
   summary: string;
 }
 
@@ -180,8 +210,8 @@ export interface CreateTaskInput {
 }
 
 export interface LoginInput {
-  phone: string;
-  code: string;
+  account: string;
+  password: string;
 }
 
 export interface LoginResponse {

@@ -8,6 +8,7 @@ import {
   getTaskGenerationOptions,
   getTaskOriginalColor,
 } from '../../utils/generationRecord';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 interface StatusConfig {
   icon: LucideIcon;
@@ -35,11 +36,11 @@ export default function RecentTasks({ tasks, onTaskClick }: RecentTasksProps) {
   return (
     <section className="space-y-4">
       <div>
-        <h2 className="text-xl font-semibold text-slate-950">最近生成</h2>
-        <p className="mt-1 text-sm text-slate-500">看中的结果继续处理，提取单款后加入选款。</p>
+        <h2 className="text-xl font-semibold text-slate-950">最近做过的款</h2>
+        <p className="mt-1 text-sm text-slate-500">打开旧结果，继续挑款、提取或加入选款打样。</p>
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {tasks.slice(0, 8).map((task) => (
+        {tasks.slice(0, 4).map((task) => (
           <TaskCard key={task.id} task={task} onClick={() => onTaskClick(task.id)} />
         ))}
       </div>
@@ -73,15 +74,19 @@ export function TaskCard({ task, onClick }: TaskCardProps) {
       <div className="aspect-[3/4] bg-gradient-to-br from-blue-50 to-white">
         {task.resultImage ? (
           <img
-            src={`/uploads/${task.resultImage.filePath}`}
+            src={imageAssetUrl(task.resultImage, 'thumb')}
             alt="生成结果"
             className="h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
           />
         ) : task.referenceImage ? (
           <img
-            src={`/uploads/${task.referenceImage.filePath}`}
+            src={imageAssetUrl(task.referenceImage, 'thumb')}
             alt="参考图"
             className="h-full w-full object-cover opacity-60"
+            loading="lazy"
+            decoding="async"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-blue-200">

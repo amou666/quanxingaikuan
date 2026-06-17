@@ -27,7 +27,12 @@ const VALID_FEATURES = [
   'change_material',
   'fusion',
   'series',
+  'model_asset',
+  'try_on',
+  'image_hd',
   'three_view',
+  'sample_style_view',
+  'sample_line_view',
 ] as const;
 const VALID_GENDERS = ['men', 'women', 'boys', 'girls', 'unisex'] as const;
 
@@ -77,6 +82,14 @@ class GenerationOptionsDto {
   @IsOptional()
   @IsString()
   selectedPattern?: string;
+
+  @IsOptional()
+  @IsString()
+  patternFusionMode?: string;
+
+  @IsOptional()
+  @IsString()
+  patternIntensity?: string;
 
   @IsOptional()
   @IsBoolean()
@@ -164,6 +177,14 @@ class GenerationOptionsDto {
   @IsArray()
   @IsString({ each: true })
   elementLabels?: string[];
+
+  @IsOptional()
+  @IsObject()
+  modelAsset?: Record<string, any>;
+
+  @IsOptional()
+  @IsObject()
+  tryOn?: Record<string, any>;
 }
 
 class CreateTaskDto {

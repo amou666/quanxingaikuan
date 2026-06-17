@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { login as apiLogin, getMe, unwrapApiData } from '../api/client';
+import { login as apiLogin, register as apiRegister, getMe, unwrapApiData } from '../api/client';
 import type { LoginResponse, UserSummary } from '@fashionai/shared';
 
 interface AuthContextType {
   user: UserSummary | null;
   loading: boolean;
-  login: (phone: string, code: string) => Promise<void>;
+  login: (account: string, password: string) => Promise<void>;
+  register: (account: string, password: string, nickname?: string) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -32,15 +33,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = unwrapApiData<UserSummary>(res);
       setUser(data ?? null);
     } catch (err) {
-      const status = (err as { statusCode?: number; status?: number })?.statusCode
-        ?? (err as { statusCode?: number; status?: number })?.status;
-      // 401 已被 axios 拦截器清掉 token
-      if (status && status !== 401) {
+      const errorInfo = err as { statusCode?: number; status?: number; code?: string; message?: string };
+      const status = errorInfo?.statusCode ?? errorInfo?.status;
+      if (status === 401 || status === 403) {
+        localStorage.removeItem('fashion_token');
+        setUser(null);
+      } else {
         // eslint-disable-next-line no-console
-        console.warn('[AuthContext] 拉取用户信息失败:', (err as Error)?.message);
+        console.warn('[AuthContext] 拉取用户信息失败，保留登录状态:', errorInfo?.message);
       }
-      localStorage.removeItem('fashion_token');
-      setUser(null);
     } finally {
       setLoading(false);
     }
@@ -50,16 +51,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshUser();
   }, [refreshUser]);
 
-  const login = useCallback(async (phone: string, code: string) => {
-    const res = await apiLogin(phone, code);
-    const userData = unwrapApiData<LoginResponse>(res);
-    if (!userData) throw new Error('登录响应为空');
-    const { user: userObj, token } = userData;
+  const persistLogin = useCallback((loginData: LoginResponse | null | undefined) => {
+    if (!loginData) throw new Error('登录响应为空');
+    const { user: userObj, token } = loginData;
     if (token) {
       localStorage.setItem('fashion_token', token);
     }
     setUser(userObj);
   }, []);
+
+  const login = useCallback(async (account: string, password: string) => {
+    const res = await apiLogin(account, password);
+    persistLogin(unwrapApiData<LoginResponse>(res));
+  }, [persistLogin]);
+
+  const register = useCallback(async (account: string, password: string, nickname?: string) => {
+    const res = await apiRegister(account, password, nickname);
+    persistLogin(unwrapApiData<LoginResponse>(res));
+  }, [persistLogin]);
 
   const logout = useCallback(() => {
     localStorage.removeItem('fashion_token');
@@ -67,8 +76,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextType>(
-    () => ({ user, loading, login, logout, refreshUser }),
-    [user, loading, login, logout, refreshUser],
+    () => ({ user, loading, login, register, logout, refreshUser }),
+    [user, loading, login, register, logout, refreshUser],
   );
 
   return (

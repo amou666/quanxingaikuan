@@ -87,6 +87,21 @@ export class StyleProjectsController {
     return this.styleProjectsService.get(id, user.id);
   }
 
+  @Get(':id/images')
+  async listImages(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('role') role?: string,
+    @Query('page') page: number = 1,
+    @Query('pageSize') pageSize: number = 24,
+  ) {
+    return this.styleProjectsService.listImages(id, user.id, {
+      role,
+      page: Number(page),
+      pageSize: Number(pageSize),
+    });
+  }
+
   @Patch(':id')
   async update(
     @Param('id') id: string,

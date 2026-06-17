@@ -8,12 +8,13 @@ import {
   listImages,
   listStyleProjects,
   createStyleProject,
-  moveImage,
+  copyImageToProject,
   unwrapApiData,
 } from '../api/client';
 import { useToast } from '../components/common/ToastProvider';
 import { usePolling } from '../hooks/usePolling';
-import { FEATURE_CONFIGS, FEATURE_COPY, REFERENCE_SELECTABLE_ROLES } from '@fashionai/shared/src/constants';
+import { useFeaturePricing } from '../hooks/useFeaturePricing';
+import { FEATURE_CONFIGS, isReferenceSelectableRole } from '@fashionai/shared/src/constants';
 import type { GenerationTask, ImageAsset, StyleProject } from '@fashionai/shared';
 import {
   ArrowRight,
@@ -32,12 +33,12 @@ import {
   Shirt,
   Sparkles,
   SwatchBook,
+  Camera,
+  UserRound,
   Upload,
-  WandSparkles,
   X,
 } from 'lucide-react';
 import MetricCard from '../components/home/MetricCard';
-import WorkflowSteps from '../components/home/WorkflowSteps';
 import RecentProjects from '../components/home/RecentProjects';
 import RecentTasks from '../components/home/RecentTasks';
 import ProjectPickerDialog from '../components/home/ProjectPickerDialog';
@@ -45,6 +46,10 @@ import CreateProjectDialog from '../components/home/CreateProjectDialog';
 import GalleryPickerDialog, {
   type GalleryFilterKey,
 } from '../components/home/GalleryPickerDialog';
+import StyleFlowProgress from '../components/common/StyleFlowProgress';
+import { GENERATION_FEATURE_GROUPS } from '../features/generation/featureGroups';
+import { getHttpStatus } from '../utils/appErrors';
+import { imageAssetUrl, uploadUrl } from '../utils/imageUrl';
 
 const iconMap: Record<string, any> = {
   Palette,
@@ -53,14 +58,18 @@ const iconMap: Record<string, any> = {
   SwatchBook,
   Blend,
   Layers3,
+  Camera,
+  UserRound,
 };
 
 const GALLERY_PAGE_SIZE = 20;
+const HOME_PROJECT_IMAGE_LIMIT = 10;
 
 export default function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
+  const { map: featurePricingMap } = useFeaturePricing();
   const {
     activeStyleProject,
     activeStyleId,
@@ -119,7 +128,7 @@ export default function HomePage() {
       setProjectThumbnails(thumb);
       setProjectList(projData?.items || []);
     } catch (err: any) {
-      const status = err?.statusCode ?? err?.status;
+      const status = getHttpStatus(err);
       if (status && status !== 401) {
         toast.error(`加载项目列表失败：${err?.message || '请稍后重试'}`);
       }
@@ -142,7 +151,7 @@ export default function HomePage() {
       await loadProjectList();
       toast.success('项目已创建');
     } catch (err: any) {
-      const status = err?.statusCode ?? err?.status;
+      const status = getHttpStatus(err);
       if (status && status !== 401) {
         toast.error(`创建项目失败：${err?.message || '请稍后重试'}`);
       }
@@ -176,8 +185,8 @@ export default function HomePage() {
     }
     try {
       const [recentRes, referenceRes] = await Promise.all([
-        listImages({ styleProjectId: projectId, pageSize: 50 }),
-        listImages({ styleProjectId: projectId, role: 'reference,selected_style', pageSize: 50 }),
+        listImages({ styleProjectId: projectId, pageSize: HOME_PROJECT_IMAGE_LIMIT }),
+        listImages({ styleProjectId: projectId, role: 'reference,selected_style', pageSize: HOME_PROJECT_IMAGE_LIMIT }),
       ]);
       // 期间被新一次 load 打断 → 丢弃过期响应
       if (myToken !== loadTokenRef.current) return;
@@ -195,23 +204,23 @@ export default function HomePage() {
       // 读 ref 避免把 activeStyleProject 加进 deps，引发 setState → effect 循环
       const remoteRefId = activeStyleProjectRef.current?.activeReferenceImageId ?? null;
       const remoteRef = remoteRefId
-        ? images.find((img) => img.id === remoteRefId) || null
+        ? images.find((img) => img.id === remoteRefId && isReferenceSelectableRole(img.role)) || null
         : null;
 
-      // 兜底：找一张 reference role 的图
+      // 兜底：找一张可作为主参考图的图
       const fallbackRef = referenceImages.find((img) =>
-        REFERENCE_SELECTABLE_ROLES.has(img.role || '') || img.role === 'original',
-      ) || images.find((img) => REFERENCE_SELECTABLE_ROLES.has(img.role || '') || img.role === 'original');
+        isReferenceSelectableRole(img.role),
+      ) || images.find((img) => isReferenceSelectableRole(img.role));
 
       const ref = remoteRef || fallbackRef;
       if (ref) {
         setSelectedImage(ref);
         setCurrentReferenceImageId(ref.id);
-        setPreviewUrl(`/uploads/${ref.filePath}`);
+        setPreviewUrl(uploadUrl(ref.filePath));
       }
     } catch (err: any) {
       if (myToken !== loadTokenRef.current) return;
-      const status = err?.statusCode ?? err?.status;
+      const status = getHttpStatus(err);
       if (status && status !== 401) {
         toast.error(`加载项目图片失败：${err?.message || '请稍后重试'}`);
       }
@@ -251,9 +260,9 @@ export default function HomePage() {
       const data = unwrapApiData<{ items?: GenerationTask[] }>(res);
       setTasks(data?.items || []);
     } catch (err: any) {
-      const status = err?.statusCode ?? err?.status;
+      const status = getHttpStatus(err);
       if (status && status !== 401) {
-        toast.error(`加载任务失败：${err?.message || '请稍后重试'}`);
+        toast.error(`加载出图记录失败：${err?.message || '请稍后重试'}`);
       }
     }
   };
@@ -278,24 +287,7 @@ export default function HomePage() {
     [tasks],
   );
 
-  const workflowStep = activeStyleProject ? (selectedImage ? 3 : 2) : 1;
-  const workflowSteps = [
-    {
-      title: '选择款式项目',
-      description: activeStyleProject ? activeStyleProject.name : '创建或打开一个款式文件夹',
-      icon: FolderOpen,
-    },
-    {
-      title: '准备参考图',
-      description: selectedImage ? '参考图已就绪' : '上传图片或从图库选择',
-      icon: Upload,
-    },
-    {
-      title: '选择改款方式',
-      description: selectedImage ? '可以开始生成新款' : '准备好参考图后继续',
-      icon: WandSparkles,
-    },
-  ];
+  const flowStep = activeStyleProject ? (selectedImage ? 'generate' : 'reference') : 'reference';
 
   // ---- 上传图片到当前项目 ----
   const handleFileSelect = async (file: File) => {
@@ -352,7 +344,7 @@ export default function HomePage() {
         setGalleryTotal(imgData?.total || 0);
         setGalleryPage(imgData?.page || page);
       } catch (err: any) {
-        const status = err?.statusCode ?? err?.status;
+        const status = getHttpStatus(err);
         setGalleryImages([]);
         setGalleryTotal(0);
         if (status && status !== 401) {
@@ -372,38 +364,40 @@ export default function HomePage() {
   };
 
   const selectFromGallery = async (image: ImageAsset) => {
-    setSelectedImage(image);
-    setCurrentReferenceImageId(image.id);
-    setPreviewUrl(`/uploads/${image.filePath}`);
-    setShowGallery(false);
+    if (!isReferenceSelectableRole(image.role)) {
+      toast.warn('这张图不能作为主参考图，请选择原图或提取单款');
+      return;
+    }
 
-    // 将图片归属到当前项目（后端持久化）
+    let nextImage = image;
+    // 跨项目使用图库图时复制一份到当前项目，避免移动原图破坏旧项目引用。
     if (activeStyleProject && image.styleProjectId !== activeStyleProject.id) {
       try {
-        const res = await moveImage(image.id, activeStyleProject.id);
-        const moved = unwrapApiData<ImageAsset>(res);
-        const updatedImage = { ...image, styleProjectId: activeStyleProject.id, filePath: moved?.filePath || image.filePath };
-        setSelectedImage(updatedImage);
-        setCurrentReferenceImageId(updatedImage.id);
-        setPreviewUrl(`/uploads/${updatedImage.filePath}`);
-        setProjectImages((prev) => {
-          if (prev.some((img) => img.id === image.id)) return prev.map((img) => (img.id === image.id ? updatedImage : img));
-          return [...prev, updatedImage];
-        });
-        return;
+        const res = await copyImageToProject(image.id, activeStyleProject.id);
+        nextImage = unwrapApiData<ImageAsset>(res) || image;
       } catch (err: any) {
-        // 移动失败时降级为仅前端显示，但仍提示用户
-        const status = err?.statusCode ?? err?.status;
+        const status = getHttpStatus(err);
         if (status && status !== 401) {
-          toast.warn(`已选中参考图，但归属到当前项目失败：${err?.message || ''}`);
+          toast.warn(`复制参考图到当前项目失败：${err?.message || ''}`);
         }
+        return;
       }
     }
 
+    if (activeStyleProject && nextImage.styleProjectId && nextImage.styleProjectId !== activeStyleProject.id) {
+      toast.warn('参考图不属于当前项目，请重新选择');
+      return;
+    }
+
+    setSelectedImage(nextImage);
+    setCurrentReferenceImageId(nextImage.id);
+    setPreviewUrl(uploadUrl(nextImage.filePath));
+    setShowGallery(false);
+
     // 同步到当前项目图片列表
     setProjectImages((prev) => {
-      if (prev.some((img) => img.id === image.id)) return prev;
-      return [...prev, image];
+      if (prev.some((img) => img.id === nextImage.id)) return prev;
+      return [...prev, nextImage];
     });
   };
 
@@ -418,8 +412,20 @@ export default function HomePage() {
   // ---- 进入改款功能 ----
   const handleEnterFeature = (featureKey: string) => {
     if (!selectedImage || !activeStyleId) return;
+    if (featurePricingMap[featureKey]?.isEnabled === false) {
+      toast.warn('该功能已被管理员暂时关闭');
+      return;
+    }
+    if (!isReferenceSelectableRole(selectedImage.role)) {
+      toast.warn('请选择原图或提取单款作为参考图');
+      return;
+    }
+    if (selectedImage.styleProjectId && selectedImage.styleProjectId !== activeStyleId) {
+      toast.warn('参考图不属于当前项目，请重新选择');
+      return;
+    }
     navigate(`/generate/${featureKey}`, {
-      state: { preselectImageId: selectedImage.id },
+      state: { preselectImageId: selectedImage.id, preselectImage: selectedImage },
     });
   };
 
@@ -440,26 +446,56 @@ export default function HomePage() {
         <div className="flex flex-wrap items-center justify-between gap-5">
           <div className="min-w-0 max-w-2xl">
             <h1 className="text-3xl font-bold tracking-tight text-slate-950 lg:text-4xl">
-              今天要做什么？
+              从母款做出可打样的新款
             </h1>
             <p className="mt-3 text-base leading-7 text-slate-600">
               {activeStyleProject
-                ? '选一张参考图，直接出款；看中的款再放进看板判断。'
-                : '先建一个款式，上传参考图，开始做新款。'}
+                ? selectedImage
+                  ? `正在做「${activeStyleProject.name}」，母款图已准备好，下一步出 4 个可挑方案。`
+                  : `正在做「${activeStyleProject.name}」，先放一张母款参考图。`
+                : '先建一款，放母款图，AI 帮你出 4 个可挑的新款方案。'}
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => {
-                  if (fileRef.current) fileRef.current.click();
-                  else setShowCreateProject(true);
+                  if (!activeStyleProject) {
+                    const now = new Date();
+                    const pad = (n: number) => String(n).padStart(2, '0');
+                    setNewProjectName(`${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`);
+                    setShowCreateProject(true);
+                  } else if (selectedImage) {
+                    handleEnterFeature('reshape');
+                  } else {
+                    fileRef.current?.click();
+                  }
                 }}
                 className="btn btn-primary h-11 px-5 text-sm"
               >
-                <Upload size={17} /> 上传参考图做新款
+                {activeStyleProject ? (
+                  selectedImage ? <><Sparkles size={17} /> 生成 4 个改款方案</> : <><Upload size={17} /> 上传母款图</>
+                ) : (
+                  <><Plus size={17} /> 新建一款并上传母款</>
+                )}
               </button>
-              <button type="button" onClick={() => navigate('/selection-board')} className="btn h-11 px-5 text-sm">
-                <ClipboardList size={17} /> 去选款看板
+              <button
+                type="button"
+                onClick={async () => {
+                  if (activeStyleProject) {
+                    if (selectedImage) clearSelectedImage();
+                    else openGallery();
+                  } else {
+                    setShowProjectPicker(true);
+                    await loadProjectList();
+                  }
+                }}
+                className="btn h-11 px-5 text-sm"
+              >
+                {activeStyleProject ? (
+                  selectedImage ? <><Images size={17} /> 换母款图</> : <><Images size={17} /> 从我的款选图</>
+                ) : (
+                  <><FolderOpen size={17} /> 继续做已有款</>
+                )}
               </button>
             </div>
             <div className="mt-4 flex items-center gap-4 lg:hidden">
@@ -471,12 +507,14 @@ export default function HomePage() {
 
           <div className="hidden lg:grid grid-cols-3 gap-3 self-start">
             <MetricCard label="可用积分" value={String(user?.pointsBalance ?? 0)} />
-            <MetricCard label="最近生成" value={String(tasks.length)} />
+            <MetricCard label="出图记录" value={String(tasks.length)} />
             <MetricCard label="完成款式" value={String(finishedCount)} />
           </div>
         </div>
 
-        <WorkflowSteps steps={workflowSteps} currentStep={workflowStep} />
+        <div className="mt-5">
+          <StyleFlowProgress current={flowStep} />
+        </div>
 
         {activeStyleProject && (
           <div className="mt-5 flex items-center gap-2 lg:gap-3 rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50/60 to-white px-3 lg:px-4 py-3">
@@ -485,7 +523,7 @@ export default function HomePage() {
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="text-xs text-slate-500">当前款式</div>
+              <div className="text-xs text-slate-500">正在做</div>
               <div className="truncate text-sm font-semibold text-slate-900">{activeStyleProject.name}</div>
             </div>
             <button
@@ -517,7 +555,7 @@ export default function HomePage() {
         {activeStyleProject && projectImagesLoaded && projectImages.length > 0 && (
           <div className="mt-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-700">项目图片</h3>
+              <h3 className="text-sm font-semibold text-slate-700">这款衣服的参考图备选</h3>
               <button
                 type="button"
                 onClick={() =>
@@ -533,14 +571,14 @@ export default function HomePage() {
             <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10">
               {[...projectImages]
                 .sort((a, b) => {
-                  const aSel = REFERENCE_SELECTABLE_ROLES.has(a.role || '');
-                  const bSel = REFERENCE_SELECTABLE_ROLES.has(b.role || '');
+                  const aSel = isReferenceSelectableRole(a.role);
+                  const bSel = isReferenceSelectableRole(b.role);
                   if (aSel !== bSel) return aSel ? -1 : 1;
                   return 0;
                 })
-                .slice(0, 20)
+                .slice(0, HOME_PROJECT_IMAGE_LIMIT)
                 .map((image) => {
-                  const isSelectable = REFERENCE_SELECTABLE_ROLES.has(image.role || 'reference');
+                  const isSelectable = isReferenceSelectableRole(image.role);
                   const isSelected = selectedImage?.id === image.id;
                   return (
                     <div
@@ -556,19 +594,21 @@ export default function HomePage() {
                         if (isSelectable) {
                           setSelectedImage(image);
                           setCurrentReferenceImageId(image.id);
-                          setPreviewUrl(`/uploads/${image.filePath}`);
+                          setPreviewUrl(uploadUrl(image.filePath));
                         }
                       }}
                     >
                       <img
-                        src={`/uploads/${image.filePath}`}
+                        src={imageAssetUrl(image, 'thumb')}
                         alt={image.originalName || ''}
                         className="h-full w-full object-cover"
+                        loading="lazy"
+                        decoding="async"
                       />
                       {isSelected && (
                         <div className="absolute inset-0 flex items-center justify-center bg-blue-500/10">
                           <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow">
-                            当前参考
+                            当前母款
                           </span>
                         </div>
                       )}
@@ -587,9 +627,9 @@ export default function HomePage() {
             <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-2xl bg-blue-50 ring-1 ring-blue-100 mb-6">
               <FolderOpen size={36} className="text-blue-400" />
             </div>
-            <h2 className="text-xl font-semibold text-slate-950">开始一个新项目</h2>
+            <h2 className="text-xl font-semibold text-slate-950">先建一款并上传母款</h2>
             <p className="mt-2 text-slate-500">
-              每个项目可以管理一款衣服的参考图、生成图和改款记录。
+              每个项目管理一款衣服的母款图、生成图、提取单款和打样资料。
             </p>
             <div className="mt-6 flex items-center justify-center gap-3">
               <button
@@ -603,7 +643,7 @@ export default function HomePage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-500/25 transition-all hover:bg-blue-700"
               >
                 <Plus size={18} />
-                立即创建项目
+                新建一款并上传母款
               </button>
               <button
                 type="button"
@@ -611,7 +651,7 @@ export default function HomePage() {
                 className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-5 py-3 text-sm font-semibold text-blue-600 transition-all hover:bg-blue-50"
               >
                 <ClipboardList size={18} />
-                去选款看板
+                去选款打样
               </button>
             </div>
           </section>
@@ -619,13 +659,13 @@ export default function HomePage() {
           {projectList.length > 0 && (
             <section>
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-semibold text-slate-950">最近项目</h3>
+                <h3 className="text-base font-semibold text-slate-950">继续做一款衣服</h3>
                 <button
                   type="button"
                   onClick={() => navigate('/gallery')}
                   className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 transition-colors"
                 >
-                  查看全部项目
+                  查看我的款
                   <ChevronDown size={14} className="-rotate-90" />
                 </button>
               </div>
@@ -645,7 +685,7 @@ export default function HomePage() {
       {activeStyleProject && !projectImagesLoaded && (
         <section className="glass-panel overflow-hidden p-8 lg:p-12 flex flex-col items-center justify-center gap-3">
           <Loader2 size={32} className="animate-spin text-blue-400" />
-          <p className="text-sm text-slate-500">正在加载项目参考图片...</p>
+          <p className="text-sm text-slate-500">正在加载这款衣服的图片...</p>
         </section>
       )}
 
@@ -665,9 +705,9 @@ export default function HomePage() {
               )}
             </div>
 
-            <h2 className="text-2xl font-semibold text-slate-950">上传参考图片</h2>
+            <h2 className="text-2xl font-semibold text-slate-950">上传母款图</h2>
             <p className="mt-2 text-slate-500">
-              为项目「{activeStyleProject.name}」添加参考图，或从已有图片中选择
+              为「{activeStyleProject.name}」放入母款图，后面所有改款都从它开始
             </p>
 
             {uploadError && (
@@ -695,7 +735,7 @@ export default function HomePage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-8 py-4 text-base font-semibold text-white shadow-lg shadow-blue-500/25 transition-all hover:bg-blue-700 hover:shadow-xl hover:shadow-blue-500/30 disabled:opacity-60"
               >
                 <Upload size={18} />
-                本地上传
+                上传母款图
               </button>
               <button
                 type="button"
@@ -703,12 +743,12 @@ export default function HomePage() {
                 className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-5 py-2.5 text-sm font-medium text-blue-600 transition-all hover:border-blue-300 hover:bg-blue-50 hover:shadow-md"
               >
                 <Images size={18} />
-                从图库选择
+                从我的款选择
               </button>
             </div>
 
             <p className="mt-4 text-xs text-slate-400">
-              支持 JPG、PNG、WebP 格式，建议上传清晰的产品图或模特图
+              支持 JPG、PNG、WebP 格式，建议上传清晰正面的产品图或模特图
             </p>
           </div>
         </section>
@@ -719,7 +759,7 @@ export default function HomePage() {
         <section className="glass-panel overflow-hidden p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-lg font-semibold text-slate-950">
-              {activeStyleProject.name} · 参考图片
+              {activeStyleProject.name} · 母款参考图
             </h2>
           </div>
 
@@ -730,6 +770,7 @@ export default function HomePage() {
                   src={previewUrl!}
                   alt="参考图片"
                   className="h-full w-full object-cover"
+                  decoding="async"
                 />
               </div>
               <button
@@ -741,7 +782,7 @@ export default function HomePage() {
                 <X size={14} />
               </button>
               <div className="mt-2 px-2 pb-2">
-                <div className="text-xs text-slate-500">参考图已就绪</div>
+                <div className="text-xs text-slate-500">母款图已就绪</div>
                 <div className="text-[11px] text-slate-400 truncate">
                   {selectedImage.originalName || selectedImage.filePath}
                 </div>
@@ -749,36 +790,45 @@ export default function HomePage() {
             </div>
 
             <div className="min-w-0 flex-1 flex flex-col">
-              <div className="card-stagger grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5 items-stretch content-stretch">
-                {FEATURE_CONFIGS.filter((feature) => !feature.workbenchOnly).map((feature) => {
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-950">你想对这张母款做什么？</h3>
+                  <p className="mt-1 text-xs text-slate-500">先选大方向，进页面后再选具体工具。</p>
+                </div>
+              </div>
+              <div className="card-stagger grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5 items-stretch content-stretch">
+                {GENERATION_FEATURE_GROUPS.map((group) => {
+                  const feature = FEATURE_CONFIGS.find((item) => item.key === group.primaryFeature);
+                  if (!feature || feature.workbenchOnly) return null;
                   const Icon = iconMap[feature.icon] || Shirt;
-                  const copy = FEATURE_COPY[feature.key] || {
-                    label: feature.label,
-                    description: feature.description,
-                    hint: '开始生成',
-                  };
+                  const groupEnabled = group.features.some((key) => featurePricingMap[key]?.isEnabled !== false);
 
                   return (
-                    <div key={feature.key} className="animate-card-enter h-full">
+                    <div key={group.key} className="animate-card-enter h-full">
                       <button
                         type="button"
-                        onClick={() => handleEnterFeature(feature.key)}
-                        className="group card relative flex h-full flex-col overflow-hidden text-left transition-all hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-500/10"
+                        onClick={() => handleEnterFeature(group.primaryFeature)}
+                        disabled={!groupEnabled}
+                        className={`group card relative flex h-full flex-col overflow-hidden text-left transition-all ${
+                          groupEnabled
+                            ? 'hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-500/10'
+                            : 'cursor-not-allowed opacity-55'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-100 transition-colors group-hover:bg-blue-600 group-hover:text-white">
                             <Icon size={20} />
                           </div>
                           <span className="shrink-0 rounded-lg bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
-                            {copy.hint}
+                            {group.shortLabel}
                           </span>
                         </div>
                         <div className="mt-3 min-h-0 flex-1">
-                          <h3 className="text-base font-semibold leading-tight text-slate-950">{copy.label}</h3>
-                          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{copy.description}</p>
+                          <h3 className="text-base font-semibold leading-tight text-slate-950">{group.label}</h3>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{group.description}</p>
                         </div>
                         <div className="mt-auto flex items-center border-t border-slate-100 pt-2.5 text-xs font-semibold text-blue-600">
-                          <span>{feature.defaultPointsCost} 积分起</span>
+                          <span>{groupEnabled ? '进入选择' : '已关闭'}</span>
                           <ArrowRight
                             size={14}
                             className="ml-auto transition-transform group-hover:translate-x-1"
@@ -794,31 +844,7 @@ export default function HomePage() {
         </section>
       )}
 
-      <section className="grid gap-3 sm:grid-cols-3">
-        <button type="button" onClick={() => navigate('/selection-board')} className="card flex items-center gap-3 text-left hover:border-blue-200">
-          <ClipboardList size={20} className="text-blue-600" />
-          <div>
-            <div className="text-sm font-semibold text-slate-900">选款看板</div>
-            <div className="text-xs text-slate-500">判断能不能做</div>
-          </div>
-        </button>
-        <button type="button" onClick={() => navigate('/gallery')} className="card flex items-center gap-3 text-left hover:border-blue-200">
-          <Images size={20} className="text-blue-600" />
-          <div>
-            <div className="text-sm font-semibold text-slate-900">我的图片</div>
-            <div className="text-xs text-slate-500">找参考图和生成图</div>
-          </div>
-        </button>
-        <button type="button" onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })} className="card flex items-center gap-3 text-left hover:border-blue-200">
-          <Clock size={20} className="text-blue-600" />
-          <div>
-            <div className="text-sm font-semibold text-slate-900">最近生成</div>
-            <div className="text-xs text-slate-500">继续处理旧结果</div>
-          </div>
-        </button>
-      </section>
-
-      {/* ============ 最近生成任务 ============ */}
+      {/* ============ 最近出图记录 ============ */}
       {tasks.length > 0 && (
         <RecentTasks
           tasks={tasks}

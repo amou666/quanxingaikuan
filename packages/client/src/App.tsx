@@ -4,6 +4,7 @@ import { useAuth } from './contexts/AuthContext';
 import { ActiveStyleProvider } from './contexts/ActiveStyleContext';
 import { GenerationHistoryProvider } from './contexts/GenerationHistoryContext';
 import { ToastProvider } from './components/common/ToastProvider';
+import ScrollToTop from './components/common/ScrollToTop';
 import AppLayout from './components/layout/AppLayout';
 import LoginPage from './pages/LoginPage';
 
@@ -25,9 +26,18 @@ function PageFallback() {
   );
 }
 
+function getAppRelativePath() {
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  if (normalizedBase !== '/' && window.location.pathname.startsWith(normalizedBase)) {
+    return `/${window.location.pathname.slice(normalizedBase.length)}`;
+  }
+  return window.location.pathname;
+}
+
 export default function App() {
   const { user, loading } = useAuth();
-  const isPublicShareRoute = window.location.pathname.startsWith('/selection-share/');
+  const isPublicShareRoute = getAppRelativePath().startsWith('/selection-share/');
 
   if (loading && !isPublicShareRoute) {
     return <PageFallback />;
@@ -38,6 +48,7 @@ export default function App() {
       return (
         <ToastProvider>
           <Suspense fallback={<PageFallback />}>
+            <ScrollToTop />
             <Routes>
               <Route path="/selection-share/:token" element={<SelectionSharePage />} />
               <Route path="*" element={<Navigate to="/selection-share/not-found" replace />} />
@@ -54,6 +65,7 @@ export default function App() {
       <ActiveStyleProvider>
         <GenerationHistoryProvider>
           <Suspense fallback={<PageFallback />}>
+            <ScrollToTop />
             <Routes>
               <Route path="/" element={<AppLayout><HomePage /></AppLayout>} />
               <Route path="/generate/reshape-mind" element={<ReshapeMindPage />} />

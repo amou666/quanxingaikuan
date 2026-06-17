@@ -152,7 +152,7 @@ export class SelectionBoardService {
     throw new BadRequestException('分享链接生成失败，请重试');
   }
 
-  private async ensureImageAnalysis(image: any) {
+  private async ensureImageAnalysis(image: any, userId?: number) {
     const cached = parseJson(image?.analysisResult, {});
     if (cached && Object.keys(cached).length > 0) return cached;
     if (!image?.filePath) return {};
@@ -165,7 +165,7 @@ export class SelectionBoardService {
     }
 
     const mimeType = image.mimeType || 'image/jpeg';
-    const analysis = await this.aiClient.analyzeImage(`data:${mimeType};base64,${buffer.toString('base64')}`);
+    const analysis = await this.aiClient.analyzeImage(`data:${mimeType};base64,${buffer.toString('base64')}`, userId);
     await this.prisma.image.update({
       where: { id: image.id },
       data: {
@@ -289,11 +289,26 @@ export class SelectionBoardService {
       });
       if (!project) throw new BadRequestException('项目不存在');
     }
+    let sourceTaskId = image.sourceTaskId || null;
+    if (input.sourceTaskId) {
+      const sourceTask = await this.prisma.generationTask.findFirst({
+        where: {
+          id: input.sourceTaskId,
+          userId,
+          resultImageId: image.id,
+        },
+        select: { id: true },
+      });
+      if (!sourceTask) {
+        throw new BadRequestException('来源任务与当前图片不匹配');
+      }
+      sourceTaskId = sourceTask.id;
+    }
 
     const item = await this.prisma.selectionItem.upsert({
       where: { userId_imageId: { userId, imageId: image.id } },
       update: {
-        sourceTaskId: input.sourceTaskId || undefined,
+        sourceTaskId: input.sourceTaskId ? sourceTaskId : undefined,
         styleProjectId,
         note: input.note ?? undefined,
         updatedAt: new Date(),
@@ -301,7 +316,7 @@ export class SelectionBoardService {
       create: {
         userId,
         imageId: image.id,
-        sourceTaskId: input.sourceTaskId || image.sourceTaskId || null,
+        sourceTaskId,
         styleProjectId,
         note: input.note || null,
       },
@@ -457,7 +472,7 @@ export class SelectionBoardService {
   async analyzeBusinessPack(userId: number, id: string, context: BusinessAnalysisContext = {}) {
     const item = await this.requireItem(userId, id);
     const pointsCost = await this.prepareFeatureCharge(userId, SELECTION_PRICING.businessAnalysis);
-    const analysis = await this.ensureImageAnalysis(item.image);
+    const analysis = await this.ensureImageAnalysis(item.image, userId);
     const fallback = this.businessFallback(context);
 
     const prompt = `你是服装买手、供应链顾问、电商运营和直播操盘手。请基于同一件衣服的 AI 图像分析，一次性完成三份结果：爆款评分、成本/工艺风险、上架资料。
@@ -528,7 +543,7 @@ JSON 结构：
 }`;
 
     const result = safeJsonFromAi(
-      await this.aiClient.generateText(prompt, { maxTokens: 4200, temperature: 0.55 }),
+      await this.aiClient.generateText(prompt, { maxTokens: 4200, temperature: 0.55 }, userId),
       fallback,
     );
     const scoreResult = result?.scoreResult || fallback.scoreResult;
@@ -568,8 +583,8 @@ JSON 结构：
     if (!competitorImage) throw new NotFoundException('竞品图片不存在');
     const pointsCost = await this.prepareFeatureCharge(userId, SELECTION_PRICING.competitor);
 
-    const ourAnalysis = await this.ensureImageAnalysis(item.image);
-    const competitorAnalysis = await this.ensureImageAnalysis(competitorImage);
+    const ourAnalysis = await this.ensureImageAnalysis(item.image, userId);
+    const competitorAnalysis = await this.ensureImageAnalysis(competitorImage, userId);
     const fallback = {
       winner: 'tie',
       winnerReason: '两款各有优势，需要结合价格、面料和渠道数据判断。',
@@ -636,7 +651,7 @@ JSON 结构：
   "bossDecision": "跟进|试改|观察|放弃",
   "nextActions": ["下一步动作"]
 }`;
-    const result = safeJsonFromAi(await this.aiClient.generateText(prompt, { maxTokens: 3800, temperature: 0.55 }), fallback);
+    const result = safeJsonFromAi(await this.aiClient.generateText(prompt, { maxTokens: 3800, temperature: 0.55 }, userId), fallback);
     const analysisRecord = await this.prisma.$transaction(async (tx) => {
       await this.consumePreparedPoints(
         tx,

@@ -8,9 +8,11 @@ import { useGenerationReferenceImage } from '../hooks/useGenerationReferenceImag
 import { useDragScroll } from '../hooks/useDragScroll';
 import { useGenerationAiAnalysis } from '../hooks/useGenerationAiAnalysis';
 import { useFeatureModes } from '../hooks/useFeatureModes';
+import { useFeaturePricing } from '../hooks/useFeaturePricing';
 // 注：款式选择由 AppLayout 路由级款式选择器提供，本页不再独立挂载
 import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
 import BackButton from '../components/common/BackButton';
+import StyleFlowProgress from '../components/common/StyleFlowProgress';
 import { useToast } from '../components/common/ToastProvider';
 import MaterialSelector from '../components/generation/MaterialSelector';
 import CategorySelector from '../components/generation/CategorySelector';
@@ -25,6 +27,9 @@ import AnalysisSummary from '../components/generation/AnalysisSummary';
 import { usePolling } from '../hooks/usePolling';
 import { useRecolorState } from '../hooks/useRecolorState';
 import { getFriendlyError } from '../utils/appErrors';
+import { imageAssetUrl } from '../utils/imageUrl';
+import { isTerminalTaskStatus } from '../utils/taskStatus';
+import { canExtractSingleFromFeature } from '../utils/extractableFeature';
 import { RECOLOR_RETAIN_TEXT, formatTargetColors, getRecolorTargetColors, getTaskGenerationOptions, parseAnalysisResult } from '../utils/generationRecord';
 import { cleanSuggestionText, normalizeCategory } from '../utils/text';
 import type {
@@ -51,8 +56,13 @@ import {
 } from '../features/generation/recolorConfig';
 import {
   ADD_ELEMENT_AUTO_FALLBACKS,
+  ADD_ELEMENT_COST_LEVELS,
+  ADD_ELEMENT_DETAIL_TYPES,
+  ADD_ELEMENT_POSITIONS,
+  ADD_ELEMENT_SELLING_DIRECTIONS,
   PATTERN_LIBRARY,
-  PATTERN_POSITIONS,
+  PATTERN_FUSION_MODES,
+  PATTERN_INTENSITY_LEVELS,
   RESHAPE_AUTO_FALLBACKS,
   SERIES_ASSORTMENTS,
   SERIES_AUDIENCES,
@@ -63,12 +73,24 @@ import {
   SERIES_PRICE_BANDS,
   SERIES_SEASONS,
   SERIES_VARIATION_LEVELS,
+  TRY_ON_AGES,
+  TRY_ON_BODY_TYPES,
+  TRY_ON_COUNTRIES,
+  TRY_ON_FACE_SHAPES,
+  TRY_ON_GENDERS,
+  TRY_ON_HAIRSTYLES,
+  TRY_ON_HEIGHTS,
+  TRY_ON_MODEL_STYLES,
+  TRY_ON_SCENES,
+  TRY_ON_SKIN_TONES,
   getFusionVariantRatios,
 } from '../features/generation/generationOptions';
+import { GENERATION_FEATURE_GROUPS, getFeatureGroup } from '../features/generation/featureGroups';
 import {
   createTask,
   getOptions,
   getTask,
+  listImages,
   listTasks,
   type OptionItem,
   unwrapApiData,
@@ -76,9 +98,9 @@ import {
 import {
   FEATURE_CONFIGS,
   CATEGORY_OPTIONS,
-  ADD_ON_ELEMENTS,
+  isReferenceSelectableRole,
 } from '@fashionai/shared/src/constants';
-import type { AnalysisResult } from '@fashionai/shared';
+import type { AnalysisResult, ImageAsset } from '@fashionai/shared';
 import {
   Upload,
   Loader2,
@@ -95,6 +117,9 @@ import {
   Blend,
   Layers3,
   Coins,
+  Camera,
+  UserRound,
+  WandSparkles,
 } from 'lucide-react';
 
 const FEATURE_ICON_MAP: Record<string, any> = {
@@ -104,6 +129,8 @@ const FEATURE_ICON_MAP: Record<string, any> = {
   SwatchBook,
   Blend,
   Layers3,
+  Camera,
+  UserRound,
 };
 
 const formatPantoneColor = (name: string) => formatPantoneColorBase(name, PANTONE_CODES);
@@ -126,6 +153,12 @@ const isRequestTimeout = (err: any) =>
   String(err?.message || '').toLowerCase().includes('timeout') ||
   String(err?.message || '').includes('超时');
 
+const DEFAULT_POSITION_KEY = 'auto';
+const DEFAULT_PATTERN_FUSION_KEY = 'auto';
+const DEFAULT_PATTERN_INTENSITY_KEY = 'clear';
+const DEFAULT_ADD_ELEMENT_COST_KEY = 'normal';
+const HISTORY_RENDER_STEP = 8;
+
 const toSeriesOptions = (items: OptionItem[], fallback: SeriesOption[]): SeriesOption[] => {
   const mapped = items
     .filter((item) => item.isEnabled !== false)
@@ -137,6 +170,25 @@ const toSeriesOptions = (items: OptionItem[], fallback: SeriesOption[]): SeriesO
   return mapped.length > 0 ? mapped : fallback;
 };
 
+const FieldLabel = ({
+  children,
+  required,
+}: {
+  children: string;
+  required?: boolean;
+}) => (
+  <h3 className="mb-2 flex items-center gap-2 font-semibold text-gray-900">
+    <span>{children}</span>
+    <span
+      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+        required ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-500'
+      }`}
+    >
+      {required ? '必选' : '可选'}
+    </span>
+  </h3>
+);
+
 // normalizeCategory, cleanSuggestionText, suggestionLabel 从 ../utils/text 统一导入
 
 export default function GenerationPage() {
@@ -147,14 +199,29 @@ export default function GenerationPage() {
   const toast = useToast();
   const { user, refreshUser } = useAuth();
   const { activeStyleId, currentReferenceImageId, isReady, setCurrentReferenceImageId } = useActiveStyle();
+  const { map: featurePricingMap } = useFeaturePricing();
 
   const featConfig = FEATURE_CONFIGS.find((f) => f.key === feature);
+  const featurePricing = featurePricingMap[feature];
+  const modelAssetPricing = featurePricingMap.model_asset;
+  const currentFeatureCost = featurePricing?.pointsCost ?? featConfig?.defaultPointsCost ?? 0;
+  const currentFeatureEnabled = featurePricing?.isEnabled !== false;
+  const modelAssetCost = modelAssetPricing?.pointsCost ?? 5;
+  const modelAssetEnabled = modelAssetPricing?.isEnabled !== false;
   const isRecolor = isRecolorFeature(feature);
   const isReshape = feature === 'reshape';
   const isAddElement = feature === 'add_element';
   const isChangeMaterial = feature === 'change_material';
   const isFusion = feature === 'fusion';
   const isSeries = feature === 'series';
+  const isModelAsset = feature === 'model_asset';
+  const isTryOn = feature === 'try_on';
+
+  useEffect(() => {
+    if (feature === 'model_asset') {
+      navigate('/generate/try_on', { replace: true, state: location.state });
+    }
+  }, [feature, location.state, navigate]);
   const [seriesDirectionOptions, setSeriesDirectionOptions] = useState<SeriesOption[]>(SERIES_DIRECTIONS);
   const [seriesVariationOptions, setSeriesVariationOptions] = useState<SeriesOption[]>(SERIES_VARIATION_LEVELS);
   const [seriesChannelOptions, setSeriesChannelOptions] = useState<SeriesOption[]>(SERIES_CHANNELS);
@@ -164,6 +231,22 @@ export default function GenerationPage() {
   const [seriesCostLevelOptions, setSeriesCostLevelOptions] = useState<SeriesOption[]>(SERIES_COST_LEVELS);
   const [seriesHookTypeOptions, setSeriesHookTypeOptions] = useState<SeriesOption[]>(SERIES_HOOK_TYPES);
   const [seriesAssortmentOptions, setSeriesAssortmentOptions] = useState<SeriesOption[]>(SERIES_ASSORTMENTS);
+  const [addElementSellingDirectionOptions, setAddElementSellingDirectionOptions] = useState<SeriesOption[]>(ADD_ELEMENT_SELLING_DIRECTIONS);
+  const [addElementPositionOptions, setAddElementPositionOptions] = useState<SeriesOption[]>(ADD_ELEMENT_POSITIONS);
+  const [addElementDetailTypeOptions, setAddElementDetailTypeOptions] = useState<SeriesOption[]>(ADD_ELEMENT_DETAIL_TYPES);
+  const [addElementCostLevelOptions, setAddElementCostLevelOptions] = useState<SeriesOption[]>(ADD_ELEMENT_COST_LEVELS);
+  const [patternFusionModeOptions, setPatternFusionModeOptions] = useState<SeriesOption[]>(PATTERN_FUSION_MODES);
+  const [patternIntensityOptions, setPatternIntensityOptions] = useState<SeriesOption[]>(PATTERN_INTENSITY_LEVELS);
+  const [tryOnGenderOptions, setTryOnGenderOptions] = useState<SeriesOption[]>(TRY_ON_GENDERS);
+  const [tryOnCountryOptions, setTryOnCountryOptions] = useState<SeriesOption[]>(TRY_ON_COUNTRIES);
+  const [tryOnAgeOptions, setTryOnAgeOptions] = useState<SeriesOption[]>(TRY_ON_AGES);
+  const [tryOnHeightOptions, setTryOnHeightOptions] = useState<SeriesOption[]>(TRY_ON_HEIGHTS);
+  const [tryOnHairstyleOptions, setTryOnHairstyleOptions] = useState<SeriesOption[]>(TRY_ON_HAIRSTYLES);
+  const [tryOnSkinToneOptions, setTryOnSkinToneOptions] = useState<SeriesOption[]>(TRY_ON_SKIN_TONES);
+  const [tryOnBodyTypeOptions, setTryOnBodyTypeOptions] = useState<SeriesOption[]>(TRY_ON_BODY_TYPES);
+  const [tryOnFaceShapeOptions, setTryOnFaceShapeOptions] = useState<SeriesOption[]>(TRY_ON_FACE_SHAPES);
+  const [tryOnModelStyleOptions, setTryOnModelStyleOptions] = useState<SeriesOption[]>(TRY_ON_MODEL_STYLES);
+  const [tryOnSceneOptions, setTryOnSceneOptions] = useState<SeriesOption[]>(TRY_ON_SCENES);
 
   useEffect(() => {
     let mounted = true;
@@ -221,24 +304,124 @@ export default function GenerationPage() {
     };
   }, [isSeries]);
 
+  useEffect(() => {
+    let mounted = true;
+    const loadAddElementOptions = async () => {
+      if (!isAddElement) return;
+      try {
+        const [directionRes, positionRes, detailTypeRes, costLevelRes, patternFusionRes, patternIntensityRes] = await Promise.all([
+          getOptions('add_element_selling_direction'),
+          getOptions('add_element_position'),
+          getOptions('add_element_detail_type'),
+          getOptions('add_element_cost_level'),
+          getOptions('pattern_fusion_mode'),
+          getOptions('pattern_intensity'),
+        ]);
+        if (!mounted) return;
+        setAddElementSellingDirectionOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(directionRes) || [], ADD_ELEMENT_SELLING_DIRECTIONS));
+        setAddElementPositionOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(positionRes) || [], ADD_ELEMENT_POSITIONS));
+        setAddElementDetailTypeOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(detailTypeRes) || [], ADD_ELEMENT_DETAIL_TYPES));
+        setAddElementCostLevelOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(costLevelRes) || [], ADD_ELEMENT_COST_LEVELS));
+        setPatternFusionModeOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(patternFusionRes) || [], PATTERN_FUSION_MODES));
+        setPatternIntensityOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(patternIntensityRes) || [], PATTERN_INTENSITY_LEVELS));
+      } catch {
+        if (!mounted) return;
+        setAddElementSellingDirectionOptions(ADD_ELEMENT_SELLING_DIRECTIONS);
+        setAddElementPositionOptions(ADD_ELEMENT_POSITIONS);
+        setAddElementDetailTypeOptions(ADD_ELEMENT_DETAIL_TYPES);
+        setAddElementCostLevelOptions(ADD_ELEMENT_COST_LEVELS);
+        setPatternFusionModeOptions(PATTERN_FUSION_MODES);
+        setPatternIntensityOptions(PATTERN_INTENSITY_LEVELS);
+      }
+    };
+
+    loadAddElementOptions();
+    return () => {
+      mounted = false;
+    };
+  }, [isAddElement]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadTryOnOptions = async () => {
+      if (!isTryOn) return;
+      try {
+        const [
+          genderRes,
+          countryRes,
+          ageRes,
+          heightRes,
+          hairstyleRes,
+          skinToneRes,
+          bodyTypeRes,
+          faceShapeRes,
+          modelStyleRes,
+          sceneRes,
+        ] = await Promise.all([
+          getOptions('try_on_gender'),
+          getOptions('try_on_country'),
+          getOptions('try_on_age'),
+          getOptions('try_on_height'),
+          getOptions('try_on_hairstyle'),
+          getOptions('try_on_skin_tone'),
+          getOptions('try_on_body_type'),
+          getOptions('try_on_face_shape'),
+          getOptions('try_on_model_style'),
+          getOptions('try_on_scene'),
+        ]);
+        if (!mounted) return;
+        setTryOnGenderOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(genderRes) || [], TRY_ON_GENDERS));
+        setTryOnCountryOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(countryRes) || [], TRY_ON_COUNTRIES));
+        setTryOnAgeOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(ageRes) || [], TRY_ON_AGES));
+        setTryOnHeightOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(heightRes) || [], TRY_ON_HEIGHTS));
+        setTryOnHairstyleOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(hairstyleRes) || [], TRY_ON_HAIRSTYLES));
+        setTryOnSkinToneOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(skinToneRes) || [], TRY_ON_SKIN_TONES));
+        setTryOnBodyTypeOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(bodyTypeRes) || [], TRY_ON_BODY_TYPES));
+        setTryOnFaceShapeOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(faceShapeRes) || [], TRY_ON_FACE_SHAPES));
+        setTryOnModelStyleOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(modelStyleRes) || [], TRY_ON_MODEL_STYLES));
+        setTryOnSceneOptions(toSeriesOptions(unwrapApiData<OptionItem[]>(sceneRes) || [], TRY_ON_SCENES));
+      } catch {
+        if (!mounted) return;
+        setTryOnGenderOptions(TRY_ON_GENDERS);
+        setTryOnCountryOptions(TRY_ON_COUNTRIES);
+        setTryOnAgeOptions(TRY_ON_AGES);
+        setTryOnHeightOptions(TRY_ON_HEIGHTS);
+        setTryOnHairstyleOptions(TRY_ON_HAIRSTYLES);
+        setTryOnSkinToneOptions(TRY_ON_SKIN_TONES);
+        setTryOnBodyTypeOptions(TRY_ON_BODY_TYPES);
+        setTryOnFaceShapeOptions(TRY_ON_FACE_SHAPES);
+        setTryOnModelStyleOptions(TRY_ON_MODEL_STYLES);
+        setTryOnSceneOptions(TRY_ON_SCENES);
+      }
+    };
+
+    loadTryOnOptions();
+    return () => {
+      mounted = false;
+    };
+  }, [isTryOn]);
+
   // 从首页工作台预设图片：通过 location.state.preselectImageId 带图进入
   // 关键：useState 初始值就根据是否有 preselectImageId 决定，避免首帧闪现上传区域
   const navigationState = (location.state ?? {}) as {
     preselectImageId?: string;
+    preselectImage?: ImageAsset;
     missingReferenceImage?: boolean;
   };
-  const preselectImageId = navigationState?.preselectImageId;
+  const preselectImageId = navigationState?.preselectImageId || currentReferenceImageId || undefined;
+  const preselectImage = navigationState?.preselectImageId === preselectImageId ? navigationState?.preselectImage || null : null;
   const missingReferenceImage = !!navigationState?.missingReferenceImage;
 
   // ---- 参考图准备阶段（上传 / 分析 / 预选）由 useGenerationReferenceImage 接管 ----
   const refWorkspace = useGenerationReferenceImage({
     activeStyleId,
     preselectImageId,
+    preselectImage,
   });
   const {
     referenceImage, preview, uploading, analyzing, analysisStatus, analysisError, analysis,
     secondaryImage, secPreview, secUploading,
-    upload, uploadSecondary, analyze, resetAll,
+    upload, uploadSecondary, analyze, resetAll, clearSecondary,
     setReferenceImage, setPreview, setAnalysis, setSecondaryImage, setSecPreview,
     preselectLoading, preselectFailed, retryPreselect,
   } = refWorkspace;
@@ -257,9 +440,23 @@ export default function GenerationPage() {
     },
   });
   const { applyRecommendedColors, genderGroup, category, material, changeMaterialSelection, requirements, setGenderGroup, setCategory, setMaterial, setChangeMaterialSelection, setRequirements } = featureModes;
-  const { selectedElements, addElementMode, addManualType, autoAddElementIntent, selectedAddElementQuick, autoAddElementSuggestions, patternSource, patternPosition, patternDescription, selectedPatternLibrary, patternAttachMode, patternPlacement, setPatternPlacement, setSelectedElements, setAddElementMode, setAddManualType, setAutoAddElementIntent, setSelectedAddElementQuick, setAutoAddElementSuggestions, setPatternSource, setPatternPosition, setPatternDescription, setSelectedPatternLibrary, setPatternAttachMode } = featureModes;
+  const { selectedElements, addElementMode, addManualType, autoAddElementIntent, selectedAddElementQuick, autoAddElementSuggestions, patternSource, patternPosition, patternDescription, selectedPatternLibrary, patternFusionMode, patternIntensity, addElementCostLevel, patternAttachMode, patternPlacement, setPatternPlacement, setSelectedElements, setAddElementMode, setAddManualType, setAutoAddElementIntent, setSelectedAddElementQuick, setAutoAddElementSuggestions, setPatternSource, setPatternPosition, setPatternDescription, setSelectedPatternLibrary, setPatternFusionMode, setPatternIntensity, setAddElementCostLevel, setPatternAttachMode } = featureModes;
   const [draggingPattern, setDraggingPattern] = useState(false);
   const { silhouette, reshapeMode, autoReshapeIntent, selectedAutoQuick, autoReshapeSuggestions, autoSuggestionLoading, addElementSuggestionLoading, fusionBlendA, setFusionBlendA, seriesDirection, seriesVariation, seriesAdvancedEnabled, seriesChannel, seriesPriceBand, seriesAudience, seriesSeason, seriesCostLevel, seriesHookType, seriesAssortment, setSilhouette, setReshapeMode, setAutoReshapeIntent, setSelectedAutoQuick, setAutoReshapeSuggestions, setSeriesDirection, setSeriesVariation, setSeriesAdvancedEnabled, setSeriesChannel, setSeriesPriceBand, setSeriesAudience, setSeriesSeason, setSeriesCostLevel, setSeriesHookType, setSeriesAssortment, loadAutoReshapeSuggestions, loadAutoAddElementSuggestions, resetAll: resetAllFeatureModes } = featureModes;
+  const [tryOnGender, setTryOnGender] = useState('auto');
+  const [tryOnCountry, setTryOnCountry] = useState('auto');
+  const [tryOnAge, setTryOnAge] = useState('auto');
+  const [tryOnHeight, setTryOnHeight] = useState('auto');
+  const [tryOnHairstyle, setTryOnHairstyle] = useState('auto');
+  const [tryOnSkinTone, setTryOnSkinTone] = useState('auto');
+  const [tryOnBodyType, setTryOnBodyType] = useState('auto');
+  const [tryOnFaceShape, setTryOnFaceShape] = useState('auto');
+  const [tryOnModelStyle, setTryOnModelStyle] = useState('auto');
+  const [tryOnScene, setTryOnScene] = useState('auto');
+  const [tryOnStylingElements, setTryOnStylingElements] = useState<string[]>([]);
+  const [tryOnRealismDetails, setTryOnRealismDetails] = useState('皮肤带自然纹理和轻微毛孔，发际线有少量碎发，表情松弛自然，避免塑料感和过度磨皮。');
+  const [modelImages, setModelImages] = useState<ImageAsset[]>([]);
+  const [modelImagesLoading, setModelImagesLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -281,6 +478,7 @@ export default function GenerationPage() {
   const taskId = currentTask.taskId;
   const taskStatus = currentTask.taskStatus;
   const taskResult = currentTask.taskResult;
+  const modelAssetTask = perFeatureTasks.model_asset ?? { taskId: null, taskStatus: '', taskResult: null };
   // 更新指定 feature 任务状态的辅助方法
   const updateFeatureTask = useCallback(
     (featureKey: string, patch: Partial<PerFeatureTask>) => {
@@ -326,13 +524,22 @@ export default function GenerationPage() {
   );
 
   // 生成历史记录 — 从全局 Context 获取
-  const { history, addRecord, showHistory, toggleHistory, expandedRecord, setExpandedRecord } = useGenerationHistory();
+  const { history, addRecord, clearHistory, showHistory, toggleHistory, expandedRecord, setExpandedRecord } = useGenerationHistory();
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [analysisExpanded, setAnalysisExpanded] = useState(false);
+  const [reshapeAdvancedOpen, setReshapeAdvancedOpen] = useState(false);
+  const [addElementAdvancedOpen, setAddElementAdvancedOpen] = useState(false);
+  const [tryOnAdvancedOpen, setTryOnAdvancedOpen] = useState(false);
+  const [historyVisibleCount, setHistoryVisibleCount] = useState(HISTORY_RENDER_STEP);
   const appliedAnalysisRef = useRef<AnalysisResult | null>(null);
   useEffect(() => {
     setAnalysisExpanded(false);
   }, [referenceImage?.id]);
+  useEffect(() => {
+    if (!showHistory) {
+      setHistoryVisibleCount(HISTORY_RENDER_STEP);
+    }
+  }, [showHistory]);
   const {
     selectedColorFamily,
     setSelectedColorFamily,
@@ -408,11 +615,71 @@ export default function GenerationPage() {
 
   const fileRef = useRef<HTMLInputElement>(null);
   const secFileRef = useRef<HTMLInputElement>(null);
+  const modelFileRef = useRef<HTMLInputElement>(null);
   const patternAttachRef = useRef<HTMLDivElement>(null);
   const workspaceCacheHydratedRef = useRef<string | null>(null);
   const workspaceCacheCanPersistRef = useRef(false);
 
   // 注：clearWorkspaceForReferenceChange 已移除（原为参考图切换时的清空逻辑，但实际未被任何 UI 入口调用；保留各 setter 在用到的位置单独重置即可）
+
+  const resetGenerationWorkspace = useCallback(() => {
+    resetAll();
+    resetAllFeatureModes();
+    setPerFeatureTasks({});
+    setCurrentReferenceImageId(null);
+    setSelectedColorFamily('');
+    setCustomTargetColor('');
+    setError('');
+  }, [resetAll, resetAllFeatureModes, setCurrentReferenceImageId]);
+
+  useEffect(() => {
+    if (!isAddElement || addElementMode !== 'manual') return;
+
+    const hasPosition = addElementPositionOptions.some((item) => item.key === patternPosition || item.label === patternPosition);
+    const defaultPosition = addElementPositionOptions.find((item) => item.key === DEFAULT_POSITION_KEY) || addElementPositionOptions[0];
+    if (!patternPosition || !hasPosition) {
+      setPatternPosition(defaultPosition?.key || defaultPosition?.label || DEFAULT_POSITION_KEY);
+    }
+
+    const hasCostLevel = addElementCostLevelOptions.some((item) => item.key === addElementCostLevel || item.label === addElementCostLevel);
+    const defaultCostLevel =
+      addElementCostLevelOptions.find((item) => item.key === DEFAULT_ADD_ELEMENT_COST_KEY) || addElementCostLevelOptions[0];
+    if (!addElementCostLevel || !hasCostLevel) {
+      setAddElementCostLevel(defaultCostLevel?.key || defaultCostLevel?.label || DEFAULT_ADD_ELEMENT_COST_KEY);
+    }
+
+    if (addManualType !== 'pattern') return;
+
+    const hasFusionMode = patternFusionModeOptions.some((item) => item.key === patternFusionMode || item.label === patternFusionMode);
+    const defaultFusionMode =
+      patternFusionModeOptions.find((item) => item.key === DEFAULT_PATTERN_FUSION_KEY) || patternFusionModeOptions[0];
+    if (!patternFusionMode || !hasFusionMode) {
+      setPatternFusionMode(defaultFusionMode?.key || defaultFusionMode?.label || DEFAULT_PATTERN_FUSION_KEY);
+    }
+
+    const hasIntensity = patternIntensityOptions.some((item) => item.key === patternIntensity || item.label === patternIntensity);
+    const defaultIntensity =
+      patternIntensityOptions.find((item) => item.key === DEFAULT_PATTERN_INTENSITY_KEY) || patternIntensityOptions[0];
+    if (!patternIntensity || !hasIntensity) {
+      setPatternIntensity(defaultIntensity?.key || defaultIntensity?.label || DEFAULT_PATTERN_INTENSITY_KEY);
+    }
+  }, [
+    addElementCostLevel,
+    addElementCostLevelOptions,
+    addElementMode,
+    addElementPositionOptions,
+    addManualType,
+    isAddElement,
+    patternFusionMode,
+    patternFusionModeOptions,
+    patternIntensity,
+    patternIntensityOptions,
+    patternPosition,
+    setAddElementCostLevel,
+    setPatternFusionMode,
+    setPatternIntensity,
+    setPatternPosition,
+  ]);
 
   // 注：preselectImageId / missingReferenceImage 已在 hook 之前声明；preselect 加载由 useGenerationReferenceImage 内部 useEffect 处理（去重 + 错误 toast）
 
@@ -423,13 +690,34 @@ export default function GenerationPage() {
     workspaceCacheHydratedRef.current = cacheKey;
 
     try {
-      const raw = sessionStorage.getItem(cacheKey) || sessionStorage.getItem(legacyCacheKey);
-      if (!raw) return;
+      const raw = sessionStorage.getItem(cacheKey);
+      if (!raw) {
+        if (preselectImageId) return;
+        resetGenerationWorkspace();
+        return;
+      }
       const cached = JSON.parse(raw) as Partial<GenerationWorkspaceCache>;
-      if (!cached.referenceImage?.id) return;
+      if (!cached.referenceImage?.id) {
+        resetGenerationWorkspace();
+        return;
+      }
+      if (!isReferenceSelectableRole(cached.referenceImage.role)) {
+        sessionStorage.removeItem(cacheKey);
+        resetGenerationWorkspace();
+        return;
+      }
+      if (activeStyleId && cached.referenceImage.styleProjectId && cached.referenceImage.styleProjectId !== activeStyleId) {
+        sessionStorage.removeItem(cacheKey);
+        resetGenerationWorkspace();
+        return;
+      }
 
       const expectedReferenceId = preselectImageId || currentReferenceImageId || cached.referenceImage.id;
-      if (cached.referenceImage.id !== expectedReferenceId) return;
+      if (cached.referenceImage.id !== expectedReferenceId) {
+        if (preselectImageId) return;
+        resetGenerationWorkspace();
+        return;
+      }
 
       setReferenceImage(cached.referenceImage);
       setPreview(`/uploads/${cached.referenceImage.filePath}`);
@@ -449,9 +737,12 @@ export default function GenerationPage() {
       setSelectedAddElementQuick(cached.selectedAddElementQuick || '');
       setAutoAddElementSuggestions(cached.autoAddElementSuggestions || []);
       setPatternSource(cached.patternSource || 'ai');
-      setPatternPosition(cached.patternPosition || '胸前小图');
+      setPatternPosition(cached.patternPosition || DEFAULT_POSITION_KEY);
       setPatternDescription(cached.patternDescription || '');
       setSelectedPatternLibrary(cached.selectedPatternLibrary || '');
+      setPatternFusionMode(cached.patternFusionMode || DEFAULT_PATTERN_FUSION_KEY);
+      setPatternIntensity(cached.patternIntensity || DEFAULT_PATTERN_INTENSITY_KEY);
+      setAddElementCostLevel(cached.addElementCostLevel || DEFAULT_ADD_ELEMENT_COST_KEY);
       setPatternAttachMode(!!cached.patternAttachMode);
       setPatternPlacement(cached.patternPlacement || { x: 50, y: 45, scale: 26 });
       setSilhouette(cached.silhouette || '');
@@ -470,6 +761,18 @@ export default function GenerationPage() {
       setSeriesCostLevel(cached.seriesCostLevel === 'safe' ? '' : cached.seriesCostLevel || '');
       setSeriesHookType(cached.seriesHookType === 'auto' ? '' : cached.seriesHookType || '');
       setSeriesAssortment(cached.seriesAssortment === 'balanced' ? '' : cached.seriesAssortment || '');
+      setTryOnGender(cached.tryOnGender || 'auto');
+      setTryOnCountry(cached.tryOnCountry || 'auto');
+      setTryOnAge(cached.tryOnAge || 'auto');
+      setTryOnHeight(cached.tryOnHeight || 'auto');
+      setTryOnHairstyle(cached.tryOnHairstyle || 'auto');
+      setTryOnSkinTone(cached.tryOnSkinTone || 'auto');
+      setTryOnBodyType(cached.tryOnBodyType || 'auto');
+      setTryOnFaceShape(cached.tryOnFaceShape || 'auto');
+      setTryOnModelStyle(cached.tryOnModelStyle || 'auto');
+      setTryOnScene(cached.tryOnScene || 'auto');
+      setTryOnStylingElements(cached.tryOnStylingElements || []);
+      setTryOnRealismDetails(cached.tryOnRealismDetails || '皮肤带自然纹理和轻微毛孔，发际线有少量碎发，表情松弛自然，避免塑料感和过度磨皮。');
       setSelectedColorFamily(cached.selectedColorFamily || '');
       setCustomTargetColor(cached.customTargetColor || '');
       // task 状态从 cache 恢复时按 feature 写入 map
@@ -494,8 +797,9 @@ export default function GenerationPage() {
     } catch {
       sessionStorage.removeItem(cacheKey);
       sessionStorage.removeItem(legacyCacheKey);
+      resetGenerationWorkspace();
     }
-  }, [activeStyleId, currentReferenceImageId, preselectImageId, setCurrentReferenceImageId, user?.id]);
+  }, [activeStyleId, currentReferenceImageId, preselectImageId, resetGenerationWorkspace, setCurrentReferenceImageId, user?.id]);
 
   // 注：preselect 加载由 useGenerationReferenceImage 内部 useEffect 处理（去重 + 错误 toast）
 
@@ -533,6 +837,9 @@ export default function GenerationPage() {
       patternPosition,
       patternDescription,
       selectedPatternLibrary,
+      patternFusionMode,
+      patternIntensity,
+      addElementCostLevel,
       patternAttachMode,
       patternPlacement,
       silhouette,
@@ -551,6 +858,18 @@ export default function GenerationPage() {
       seriesCostLevel,
       seriesHookType,
       seriesAssortment,
+      tryOnGender,
+      tryOnCountry,
+      tryOnAge,
+      tryOnHeight,
+      tryOnHairstyle,
+      tryOnSkinTone,
+      tryOnBodyType,
+      tryOnFaceShape,
+      tryOnModelStyle,
+      tryOnScene,
+      tryOnStylingElements,
+      tryOnRealismDetails,
       selectedColorFamily,
       customTargetColor,
       // 持久化当前 feature 的 task 状态
@@ -578,6 +897,7 @@ export default function GenerationPage() {
     activeStyleId,
     aiAnalysisResults,
     analysis,
+    addElementCostLevel,
     autoAddElementIntent,
     autoAddElementSuggestions,
     autoReshapeIntent,
@@ -590,6 +910,8 @@ export default function GenerationPage() {
     material,
     patternAttachMode,
     patternDescription,
+    patternFusionMode,
+    patternIntensity,
     patternPlacement,
     patternPosition,
     patternSource,
@@ -617,6 +939,18 @@ export default function GenerationPage() {
     seriesCostLevel,
     seriesHookType,
     seriesAssortment,
+    tryOnAge,
+    tryOnBodyType,
+    tryOnCountry,
+    tryOnFaceShape,
+    tryOnGender,
+    tryOnHairstyle,
+    tryOnHeight,
+    tryOnModelStyle,
+    tryOnRealismDetails,
+    tryOnScene,
+    tryOnSkinTone,
+    tryOnStylingElements,
     silhouette,
     perFeatureTasks,
     feature,
@@ -624,10 +958,12 @@ export default function GenerationPage() {
   ]);
 
   // 终态判断（基于当前 feature 的任务视图）
-  const isTerminal = ['succeeded', 'failed', 'refunded', 'cancelled', 'sync_failed', 'timeout'].includes(taskStatus);
+  const isTerminal = isTerminalTaskStatus(taskStatus);
+  const modelAssetIsTerminal = isTerminalTaskStatus(modelAssetTask.taskStatus) || modelAssetTask.taskStatus === '';
   // 现在 perFeatureTasks 已经按 feature 分桶，currentTask 永远是当前 feature 的；
   // taskId 存在即代表"该 feature 有未完成任务"
   const isGenerating = !!taskId && !isTerminal;
+  const isModelAssetGenerating = !!modelAssetTask.taskId && !modelAssetIsTerminal;
   const isAutoReshape = isReshape && reshapeMode === 'auto';
   const isManualReshape = isReshape && reshapeMode === 'manual';
   const isAutoAddElement = isAddElement && addElementMode === 'auto';
@@ -644,9 +980,96 @@ export default function GenerationPage() {
         .filter((item): item is string => Boolean(item))
         .map(cleanSuggestionText)
     : [];
-  const selectedElementLabels = selectedElements
-    .map((key) => ADD_ON_ELEMENTS.find((item) => item.key === key)?.label || key)
+  const canExtractSingleFromResult = Boolean(taskResult?.resultImage) && canExtractSingleFromFeature(taskResult?.feature || feature);
+  const selectedSellingDirectionLabels = requirements
+    .split('、')
+    .map((text) => text.trim())
     .filter(Boolean);
+  const selectedSellingDirectionPrompts = selectedSellingDirectionLabels
+    .map((label) => addElementSellingDirectionOptions.find((item) => item.label === label || item.key === label)?.prompt || label)
+    .filter(Boolean);
+  const selectedElementLabels = selectedElements
+    .map((key) => addElementDetailTypeOptions.find((item) => item.key === key || item.label === key)?.label || key)
+    .filter(Boolean);
+  const selectedElementPrompts = selectedElements
+    .map((key) => addElementDetailTypeOptions.find((item) => item.key === key || item.label === key)?.prompt || key)
+    .filter(Boolean);
+  const selectedDetailPositionPrompts = patternPosition
+    ? [addElementPositionOptions.find((item) => item.key === patternPosition || item.label === patternPosition)?.prompt || patternPosition]
+    : [];
+  const selectedCraftCostPrompt = addElementCostLevel
+    ? addElementCostLevelOptions.find((item) => item.key === addElementCostLevel || item.label === addElementCostLevel)?.prompt || ''
+    : '';
+  const selectedPatternFusionPrompt = patternFusionMode
+    ? patternFusionModeOptions.find((item) => item.key === patternFusionMode || item.label === patternFusionMode)?.prompt || ''
+    : '';
+  const selectedPatternIntensityPrompt = patternIntensity
+    ? patternIntensityOptions.find((item) => item.key === patternIntensity || item.label === patternIntensity)?.prompt || ''
+    : '';
+  const getOptionPrompt = (options: SeriesOption[], value: string) =>
+    options.find((item) => item.key === value || item.label === value)?.prompt || value || '';
+  const selectedTryOnGenderPrompt = getOptionPrompt(tryOnGenderOptions, tryOnGender);
+  const selectedTryOnCountryPrompt = getOptionPrompt(tryOnCountryOptions, tryOnCountry);
+  const selectedTryOnAgePrompt = getOptionPrompt(tryOnAgeOptions, tryOnAge);
+  const selectedTryOnHeightPrompt = getOptionPrompt(tryOnHeightOptions, tryOnHeight);
+  const selectedTryOnHairstylePrompt = getOptionPrompt(tryOnHairstyleOptions, tryOnHairstyle);
+  const selectedTryOnSkinTonePrompt = getOptionPrompt(tryOnSkinToneOptions, tryOnSkinTone);
+  const selectedTryOnBodyTypePrompt = getOptionPrompt(tryOnBodyTypeOptions, tryOnBodyType);
+  const selectedTryOnFaceShapePrompt = getOptionPrompt(tryOnFaceShapeOptions, tryOnFaceShape);
+  const selectedTryOnModelStylePrompt = getOptionPrompt(tryOnModelStyleOptions, tryOnModelStyle);
+  const selectedTryOnScenePrompt = getOptionPrompt(tryOnSceneOptions, tryOnScene);
+
+  useEffect(() => {
+    if (isReshape && !reshapeAdvancedOpen && reshapeMode !== 'auto') {
+      setReshapeMode('auto');
+    }
+    if (isAddElement && !addElementAdvancedOpen && addElementMode !== 'auto') {
+      setAddElementMode('auto');
+    }
+  }, [
+    addElementAdvancedOpen,
+    addElementMode,
+    isAddElement,
+    isReshape,
+    reshapeAdvancedOpen,
+    reshapeMode,
+    setAddElementMode,
+    setReshapeMode,
+  ]);
+
+  useEffect(() => {
+    if (!analysis?.stylingElements?.length || tryOnStylingElements.length > 0) return;
+    setTryOnStylingElements(analysis.stylingElements.slice(0, 6));
+  }, [analysis?.stylingElements, tryOnStylingElements.length]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadModelImages = async () => {
+      if (!isTryOn || !activeStyleId) {
+        if (mounted) setModelImages([]);
+        return;
+      }
+      setModelImagesLoading(true);
+      try {
+        const res = await listImages({
+          styleProjectId: activeStyleId,
+          role: 'model_reference',
+          page: 1,
+          pageSize: 20,
+        });
+        const data = unwrapApiData<{ items?: ImageAsset[] }>(res);
+        if (mounted) setModelImages(data?.items || []);
+      } catch {
+        if (mounted) setModelImages([]);
+      } finally {
+        if (mounted) setModelImagesLoading(false);
+      }
+    };
+    loadModelImages();
+    return () => {
+      mounted = false;
+    };
+  }, [activeStyleId, isTryOn, secondaryImage?.id]);
 
   const fusionRatios = getFusionVariantRatios(fusionBlendA);
   const selectedSeriesDirection =
@@ -689,6 +1112,24 @@ export default function GenerationPage() {
       // hook 内部已 toast
     }
   }, [setCurrentReferenceImageId, upload, uploadSecondary]);
+
+  const handleModelFileSelect = useCallback(async (file: File) => {
+    try {
+      const uploaded = await uploadSecondary(file, { role: 'model_reference' });
+      if (uploaded) {
+        setModelImages((items) => [uploaded, ...items.filter((item) => item.id !== uploaded.id)]);
+        toast.success('模特图已保存到项目模特分类');
+      }
+    } catch {
+      // hook 内部已 toast
+    }
+  }, [toast, uploadSecondary]);
+
+  const selectModelImage = useCallback((image: ImageAsset) => {
+    setSecondaryImage(image);
+    setSecPreview(image.filePath ? `/uploads/${image.filePath}` : null);
+    toast.success('已选择模特图');
+  }, [setSecPreview, setSecondaryImage, toast]);
 
   // 处理拖拽
   const handleDrop = useCallback((e: React.DragEvent, isSecondary = false) => {
@@ -775,6 +1216,66 @@ export default function GenerationPage() {
     });
   };
 
+  const handleGenerateModelAsset = async () => {
+    if (!referenceImage) {
+      setError('请先上传服装参考图');
+      return;
+    }
+    if (!modelAssetEnabled) {
+      setError('AI生成模特已被管理员暂时关闭');
+      return;
+    }
+    const submittedStyleProjectId = activeStyleId || referenceImage.styleProjectId || undefined;
+    const analyzedCategory = analysis?.category ? normalizeCategory(analysis.category) : '';
+    setSubmitting(true);
+    setError('');
+    updateFeatureTask('model_asset', { taskId: null, taskStatus: 'submitting', taskResult: null });
+    try {
+      const res = await createTask({
+        feature: 'model_asset' as any,
+        category: category || analyzedCategory || 'auto',
+        material: material || analysis?.material || undefined,
+        requirements: requirements.trim() || undefined,
+        generationOptions: {
+          mode: 'model_asset',
+          userRequirements: requirements.trim() || undefined,
+          modelAsset: {
+            gender: selectedTryOnGenderPrompt || undefined,
+            country: selectedTryOnCountryPrompt || undefined,
+            age: selectedTryOnAgePrompt || undefined,
+            height: selectedTryOnHeightPrompt || undefined,
+            hairstyle: selectedTryOnHairstylePrompt || undefined,
+            skinTone: selectedTryOnSkinTonePrompt || undefined,
+            bodyType: selectedTryOnBodyTypePrompt || undefined,
+            faceShape: selectedTryOnFaceShapePrompt || undefined,
+            modelStyle: selectedTryOnModelStylePrompt || undefined,
+            scene: selectedTryOnScenePrompt || undefined,
+            realismDetails: tryOnRealismDetails || undefined,
+            userNotes: requirements.trim() || undefined,
+          },
+        },
+        referenceImageId: referenceImage.id,
+        styleProjectId: submittedStyleProjectId,
+        genderGroup: genderGroup || undefined,
+      });
+      const task = unwrapApiData<any>(res);
+      updateFeatureTask('model_asset', {
+        taskId: task.id,
+        taskStatus: 'queued',
+        taskResult: null,
+        syncFailureCount: 0,
+        syncError: null,
+      });
+      toast.success('已开始生成模特，完成后会自动选中');
+      await refreshUser();
+    } catch (err: any) {
+      updateFeatureTask('model_asset', { taskStatus: 'failed', taskResult: null, syncError: err?.message || '生成模特失败' });
+      setError(err?.message || '生成模特失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // 提交任务
   const handleSubmit = async () => {
     if (!referenceImage) {
@@ -791,6 +1292,10 @@ export default function GenerationPage() {
     }
     if (isFusion && !secondaryImage) {
       setError('请先上传图 B，用于两款合一');
+      return;
+    }
+    if (isTryOn && !secondaryImage) {
+      setError('请先选择或上传模特图');
       return;
     }
     if (requiresManualBaseParams) {
@@ -812,7 +1317,7 @@ export default function GenerationPage() {
       return;
     }
     if (manualReshapeMissingAiVariants) {
-      setError('请先生成40种改款方案');
+      setError('请先生成一批可选改法');
       return;
     }
     if (manualReshapeMissingVariantSelection) {
@@ -834,6 +1339,8 @@ export default function GenerationPage() {
       isChangeMaterial,
       isFusion,
       isSeries,
+      isModelAsset,
+      isTryOn,
       selectedColorFamily,
       targetColors,
       autoReshapeIntent,
@@ -851,12 +1358,30 @@ export default function GenerationPage() {
       selectedSeriesCostLevel,
       selectedSeriesHookType,
       selectedSeriesAssortment,
-      selectedElementLabels,
+      tryOnGender: selectedTryOnGenderPrompt,
+      tryOnCountry: selectedTryOnCountryPrompt,
+      tryOnAge: selectedTryOnAgePrompt,
+      tryOnHeight: selectedTryOnHeightPrompt,
+      tryOnHairstyle: selectedTryOnHairstylePrompt,
+      tryOnSkinTone: selectedTryOnSkinTonePrompt,
+      tryOnBodyType: selectedTryOnBodyTypePrompt,
+      tryOnFaceShape: selectedTryOnFaceShapePrompt,
+      tryOnModelStyle: selectedTryOnModelStylePrompt,
+      tryOnScene: selectedTryOnScenePrompt,
+      tryOnStylingElements,
+      tryOnRealismDetails,
+      tryOnModelImageId: secondaryImage?.id,
+      selectedSellingDirectionPrompts,
+      selectedElementLabels: selectedElementPrompts,
+      selectedDetailPositionPrompts,
+      selectedCraftCostPrompt,
       addManualType,
       patternSource,
       patternPosition,
       patternDescription,
       selectedPatternLibrary,
+      selectedPatternFusionPrompt,
+      selectedPatternIntensityPrompt,
       hasPatternReference: !!secondaryImage,
       patternAttachMode,
       patternPlacement,
@@ -896,7 +1421,7 @@ export default function GenerationPage() {
         requirements: userRequirements || undefined,
         generationOptions,
         referenceImageId: referenceImage.id,
-        secondaryImageId: (feature === 'fusion' || (isAddElement && addManualType === 'pattern' && patternSource === 'upload'))
+        secondaryImageId: (feature === 'fusion' || isTryOn || (isAddElement && addManualType === 'pattern' && patternSource === 'upload'))
           ? (secondaryImage?.id || undefined)
           : undefined,
         styleProjectId: submittedStyleProjectId,
@@ -915,22 +1440,23 @@ export default function GenerationPage() {
       await refreshUser();
     } catch (err: any) {
       if (isRequestTimeout(err)) {
-        toast.warn('提交超时，正在尝试恢复刚创建的任务...');
+        toast.warn('提交有点慢，正在帮你找回刚创建的任务...');
         const recovered = await recoverRecentCreatedTask({
           feature,
           referenceImageId: referenceImage.id,
           styleProjectId: submittedStyleProjectId,
         });
         if (recovered?.id) {
+          const recoveredTerminal = isTerminalTaskStatus(recovered.status);
           updateFeatureTask(recovered.feature || feature, {
             taskId: recovered.id,
-            taskStatus: recovered.status === 'succeeded' ? 'processing' : recovered.status || 'queued',
-            taskResult: null,
+            taskStatus: recovered.status || 'queued',
+            taskResult: recoveredTerminal ? recovered : null,
             syncFailureCount: 0,
             syncError: null,
           });
           setError('');
-          toast.success('已恢复刚创建的任务，继续同步生成进度');
+          toast.success('已找回任务，继续同步生成进度');
           await refreshUser();
         } else {
           updateFeatureTask(feature, {
@@ -940,7 +1466,7 @@ export default function GenerationPage() {
             syncFailureCount: 0,
             syncError: '提交超时，任务可能已创建',
           });
-          setError('提交超时，任务可能已创建。请稍后在首页最近生成或图库生成记录中查看结果，避免重复提交。');
+          setError('提交超时，任务可能已创建。请先去最近出图查看结果，避免重复扣费。');
           await refreshUser().catch(() => {});
         }
       } else {
@@ -972,11 +1498,11 @@ export default function GenerationPage() {
         // 写入对应 feature 槽位
         updateFeatureTask(fk, {
           taskStatus: task.status,
-          taskResult: (task.status === 'succeeded' || task.status === 'failed') ? task : t.taskResult,
+          taskResult: isTerminalTaskStatus(task.status) ? task : t.taskResult,
           syncFailureCount: 0,
           syncError: null,
         });
-        if (task.status === 'succeeded' || task.status === 'failed') {
+        if (isTerminalTaskStatus(task.status)) {
           await refreshUser();
 
           // 成功时记录生成参数
@@ -984,6 +1510,13 @@ export default function GenerationPage() {
             const taskOptions = getTaskGenerationOptions(task);
             const taskAnalysis = parseAnalysisResult(task.analysisResult);
             const taskFeature = task.feature || fk || '';
+            if (taskFeature === 'model_asset') {
+              const modelImage = task.resultImage as ImageAsset;
+              setModelImages((items) => [modelImage, ...items.filter((item) => item.id !== modelImage.id)]);
+              setSecondaryImage(modelImage);
+              setSecPreview(modelImage.filePath ? `/uploads/${modelImage.filePath}` : null);
+              toast.success('模特已生成并自动选中');
+            }
             const recordTargetColors = getRecolorTargetColors(taskOptions);
             const recordTargetColorSummary = formatTargetColors(recordTargetColors, task.requirements || targetColorSummary);
             const record: GenerationRecord = {
@@ -1014,13 +1547,14 @@ export default function GenerationPage() {
         const message = err?.message || '任务状态同步失败';
         if (nextFailureCount >= 3) {
           updateFeatureTask(fk, {
-            taskStatus: 'sync_failed',
             taskResult: t.taskResult,
             syncFailureCount: nextFailureCount,
             syncError: message,
           });
-          setError(`任务状态同步失败，请打开任务详情查看最新结果。任务 ID：${t.taskId}`);
-          toast.warn('任务状态同步失败，请到任务详情或最近生成查看结果');
+          setError(`网络同步不稳定，前端会继续帮你查结果。任务 ID：${t.taskId}`);
+          if (nextFailureCount === 3) {
+            toast.warn('网络同步不稳定，任务不会中断，页面会继续尝试恢复结果');
+          }
         } else {
           updateFeatureTask(fk, {
             syncFailureCount: nextFailureCount,
@@ -1033,20 +1567,9 @@ export default function GenerationPage() {
 
   // 轮询条件：任一 feature 还有 in-flight 任务就继续轮询
   const hasInflight = Object.values(perFeatureTasks).some(
-    (t) => t.taskId && !['succeeded', 'failed', 'refunded', 'cancelled', 'sync_failed', 'timeout'].includes(t.taskStatus),
+    (t) => t.taskId && !isTerminalTaskStatus(t.taskStatus),
   );
   usePolling(pollTask, hasInflight);
-
-  // 完全重来 — 只清当前 feature
-  const handleReset = () => {
-    resetAll();        // hook 接管的主图 + 次图 + 分析 + draggingPattern
-    resetAllFeatureModes(); // 6 大模式 + 通用基线 25 个 useState
-    setCurrentReferenceImageId(null);
-    setSelectedColorFamily('');
-    setCustomTargetColor('');
-    clearFeatureTask(feature);
-    setError('');
-  };
 
   // 调整参数再生成 — 只清当前 feature
   const handleRegenerate = () => {
@@ -1147,6 +1670,7 @@ export default function GenerationPage() {
 
   const submitDisabled =
     !referenceImage ||
+    !currentFeatureEnabled ||
     submitting ||
     uploading ||
     secUploading ||
@@ -1157,15 +1681,50 @@ export default function GenerationPage() {
     manualReshapeMissingVariantSelection ||
     (isRecolor && targetColors.length === 0) ||
     (isChangeMaterial && changeMaterialSelection.length < 4) ||
-    (isFusion && !secondaryImage);
+    (isFusion && !secondaryImage) ||
+    (isTryOn && !secondaryImage);
 
   const manualReshapeGateLabel = manualReshapeMissingAiVariants
-    ? '先生成40款方案'
+    ? '先生成可选改法'
     : manualReshapeMissingVariantSelection
       ? '请选择AI改款方案'
       : '';
   const primarySubmitLabel = manualReshapeGateLabel || '开始生成';
-  const retrySubmitLabel = manualReshapeGateLabel || '重新生成';
+  const retrySubmitLabel = manualReshapeGateLabel || '按原参数再试一次';
+  const currentFeatureGroup = getFeatureGroup(feature);
+  const visibleFeatureConfigs = FEATURE_CONFIGS.filter((config) => !config.workbenchOnly);
+  const featureConfigByKey = new Map(visibleFeatureConfigs.map((config) => [config.key, config]));
+  const shouldShowCategorySelector =
+    requiresCategoryParam ||
+    ((isAutoReshape || isAutoAddElement) && analysisStatus === 'failed');
+  const visibleHistory = showHistory ? history.slice(0, historyVisibleCount) : [];
+
+  const renderTryOnChoiceGroup = (
+    title: string,
+    options: SeriesOption[],
+    value: string,
+    onChange: (next: string) => void,
+  ) => (
+    <div>
+      <div className="mb-2 text-xs font-medium text-slate-500">{title}</div>
+      <div className="flex flex-wrap gap-2">
+        {options.map((item) => (
+          <button
+            key={item.key || item.label}
+            type="button"
+            onClick={() => onChange(item.key || item.label)}
+            className={`rounded-lg border px-3 py-1.5 text-sm transition-colors ${
+              value === item.key || value === item.label
+                ? 'border-blue-500 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
 // submitTitle 已删除（实际未在任何 UI 中消费，UI 内嵌的条件渲染更直接）
 
@@ -1197,36 +1756,91 @@ return (
             </div>
           }
         />
+        <StyleFlowProgress current="generate" compact />
 
     <div className="max-w-6xl mx-auto space-y-5">
       {/* 头部 */}
       <div className="space-y-3">
-        {/* 5大功能切换标签 - 居中悬浮 */}
-        <div className="sticky top-0 z-30 flex justify-center pt-1 pb-2">
-          <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-gray-100 bg-white/90 p-1 shadow-lg shadow-gray-200/50 backdrop-blur-md">
-          {FEATURE_CONFIGS.filter((config) => !config.workbenchOnly).map((config) => {
-            const Icon = FEATURE_ICON_MAP[config.icon] || Sparkles;
-            const isActive = feature === config.key;
-            return (
-              <button
-                key={config.key}
-                type="button"
-                onClick={() => {
-                  if (!isActive) {
-                    navigate(`/generate/${config.key}`, { state: location.state });
-                  }
-                }}
-                className={`flex items-center gap-1.5 shrink-0 rounded-xl px-3.5 py-2 text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25'
-                    : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
-                }`}
-              >
-                <Icon size={15} />
-                {config.label}
-              </button>
-            );
-          })}
+        {/* 老板意图分组：先选想做什么，再展开具体工具 */}
+        <div className="sticky top-0 z-30 space-y-2 pt-1 pb-2">
+          <div className="mx-auto flex max-w-full gap-2 overflow-x-auto rounded-2xl border border-slate-100 bg-white/90 p-1 shadow-lg shadow-slate-200/50 backdrop-blur-md lg:justify-center">
+            {GENERATION_FEATURE_GROUPS.map((group) => {
+              const isActiveGroup = currentFeatureGroup.key === group.key;
+              const primaryConfig = featureConfigByKey.get(group.primaryFeature);
+              const Icon = primaryConfig ? FEATURE_ICON_MAP[primaryConfig.icon] || WandSparkles : WandSparkles;
+              const groupEnabled = group.features.some((key) => featurePricingMap[key]?.isEnabled !== false);
+              return (
+                <button
+                  key={group.key}
+                  type="button"
+                  onClick={() => {
+                    if (!groupEnabled) {
+                      toast.warn('该功能组已被管理员暂时关闭');
+                      return;
+                    }
+                    if (!isActiveGroup) {
+                      navigate(`/generate/${group.primaryFeature}`, { state: location.state });
+                    }
+                  }}
+                  disabled={!groupEnabled}
+                  className={`flex min-w-[118px] shrink-0 items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all ${
+                    isActiveGroup
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25'
+                      : groupEnabled
+                        ? 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                        : 'cursor-not-allowed text-slate-300'
+                  }`}
+                >
+                  <Icon size={16} />
+                  {group.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mx-auto max-w-5xl rounded-2xl border border-white/70 bg-white/65 p-3 shadow-sm backdrop-blur">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-950">{currentFeatureGroup.label}</div>
+                <div className="mt-0.5 text-xs leading-5 text-slate-500">{currentFeatureGroup.description}</div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {currentFeatureGroup.features.map((featureKey) => {
+                  const config = featureConfigByKey.get(featureKey);
+                  if (!config) return null;
+                  const Icon = FEATURE_ICON_MAP[config.icon] || Sparkles;
+                  const isActive = feature === config.key;
+                  const pricing = featurePricingMap[config.key];
+                  const isEnabled = pricing?.isEnabled !== false;
+                  return (
+                    <button
+                      key={config.key}
+                      type="button"
+                      onClick={() => {
+                        if (!isEnabled) {
+                          toast.warn('该功能已被管理员暂时关闭');
+                          return;
+                        }
+                        if (!isActive) {
+                          navigate(`/generate/${config.key}`, { state: location.state });
+                        }
+                      }}
+                      disabled={!isEnabled}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'border-blue-500 bg-blue-50 text-blue-700'
+                          : isEnabled
+                            ? 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
+                            : 'cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300'
+                      }`}
+                    >
+                      <Icon size={15} />
+                      {config.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1234,7 +1848,7 @@ return (
         <div className="flex justify-center items-center gap-2">
           <p className="text-sm text-gray-500 text-center leading-6">
             {isRecolor ? '只换衣服颜色，保留原版型、材质和设计细节。' : featConfig?.description}
-            {' - '}{featConfig?.defaultPointsCost} 积分
+            {' - '}{currentFeatureEnabled ? `${currentFeatureCost} 积分` : '功能已关闭'}
           </p>
           {history.length > 0 && (
             <button
@@ -1261,12 +1875,21 @@ return (
       {/* 历史记录面板 */}
       {showHistory && history.length > 0 && (
         <div className="card bg-gray-50 border-gray-200 animate-expand-down">
-          <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
-            <History size={16} /> 本次生成记录
-            <span className="text-xs text-gray-400 font-normal">（共 {history.length} 次）</span>
-          </h3>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 font-semibold text-gray-900">
+              <History size={16} /> 本次生成记录
+              <span className="text-xs font-normal text-gray-400">（最近 {history.length} 次）</span>
+            </h3>
+            <button
+              type="button"
+              onClick={clearHistory}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-500 hover:text-rose-600"
+            >
+              清空记录
+            </button>
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-            {history.map((rec) => {
+            {visibleHistory.map((rec) => {
               const recordIsRecolor = rec.feature === 'recolor';
               const targetColorText = formatTargetColors(rec.targetColors || [], rec.targetColorSummary || rec.colorFamily);
               const recolorVersionCount = rec.targetColors?.length || (targetColorText ? 4 : 0);
@@ -1277,11 +1900,13 @@ return (
                   className="aspect-[3/4] overflow-hidden bg-gray-100 cursor-pointer hover:opacity-90 transition-opacity"
                   onClick={() => navigate(`/workbench/${rec.id}`)}
                 >
-                  <img
-                    src={`/uploads/${rec.resultImagePath}`}
-                    alt="生成结果"
-                    className="w-full h-full object-contain"
-                  />
+	                  <img
+	                    src={`/uploads/${rec.resultImagePath}`}
+	                    alt="生成结果"
+                      loading="lazy"
+                      decoding="async"
+	                    className="w-full h-full object-contain"
+	                  />
                 </div>
                 <div className="p-2">
                   <div className="text-xs text-gray-600 mb-1">
@@ -1337,6 +1962,17 @@ return (
               );
             })}
           </div>
+          {historyVisibleCount < history.length && (
+            <div className="mt-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setHistoryVisibleCount((count) => Math.min(count + HISTORY_RENDER_STEP, history.length))}
+                className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-slate-600 hover:border-blue-200 hover:text-blue-700"
+              >
+                再显示 {Math.min(HISTORY_RENDER_STEP, history.length - historyVisibleCount)} 条
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1351,7 +1987,7 @@ return (
 
           {/* 参考图上传 */}
           <div className="card">
-            <h3 className="font-semibold text-gray-900 mb-3">{isFusion ? '图 A（主款参考）' : isSeries ? '母款参考' : '参考图片'}</h3>
+            <h3 className="font-semibold text-gray-900 mb-3">{isFusion ? '图 A（主款参考）' : isSeries ? '母款参考' : isModelAsset ? '服装参考（用于判断适合模特）' : isTryOn ? '服装参考图' : '参考图片'}</h3>
             {preview ? (
               <div className="relative">
                 <div className="aspect-[4/3] rounded-lg overflow-hidden bg-gray-100">
@@ -1372,7 +2008,7 @@ return (
                 onDrop={(e) => handleDrop(e)}
               >
                 <Upload size={28} className="mx-auto text-gray-400 mb-2" />
-                <p className="text-sm text-gray-500">{isFusion ? '上传第一款，作为融合主参考' : isSeries ? '上传母款，AI 会基于它扩展成一组爆款方案' : '点击或拖拽上传图片'}</p>
+                <p className="text-sm text-gray-500">{isFusion ? '上传第一款，作为融合主参考' : isSeries ? '上传母款，AI 会基于它扩展成一组爆款方案' : isModelAsset ? '上传服装图，AI 会参考它生成适合的模特' : isTryOn ? '上传要上身展示的服装图' : '点击或拖拽上传图片'}</p>
                 <p className="text-xs text-gray-400 mt-1">支持 JPG、PNG、WEBP（最大 10MB）</p>
                 <input
                   ref={fileRef}
@@ -1407,7 +2043,7 @@ return (
                         ? '参考图已分析，6个功能会共用这份结果'
                         : analysisStatus === 'failed'
                           ? 'AI 分析不可用，已切换为手动确认模式，可继续生成'
-                          : '参考图分析中，可先选择参数'}
+                          : '参考图分析中，可先选方向'}
                     </span>
                   </div>
                   <button
@@ -1449,35 +2085,232 @@ return (
             )}
           </div>
 
-          {isReshape && (
-            <div className="card">
-              <div className="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setReshapeMode('manual')}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                    reshapeMode === 'manual'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  手动版
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReshapeMode('auto')}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                    reshapeMode === 'auto'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  自动版
-                </button>
+          {isTryOn && (
+            <div className="card space-y-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">一键上身设置</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  先选已有模特、上传模特，或者在这里 AI 生成一张模特；再把服装穿到模特身上，输出 2x2 四姿势组图。
+                </p>
               </div>
 
-              {isAutoReshape && (
-                <div className="mt-4 space-y-4">
+              <button
+                type="button"
+                onClick={() => setTryOnAdvancedOpen((value) => !value)}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                <span className="flex items-center gap-2">
+                  <UserRound size={16} className="text-blue-500" />
+                  模特高级画像
+                </span>
+                <span className="flex items-center gap-2 text-xs text-slate-400">
+                  默认 AI 判断
+                  {tryOnAdvancedOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </span>
+              </button>
+
+              {tryOnAdvancedOpen && (
+                <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {renderTryOnChoiceGroup('性别', tryOnGenderOptions, tryOnGender, setTryOnGender)}
+                    {renderTryOnChoiceGroup('国家/地区', tryOnCountryOptions, tryOnCountry, setTryOnCountry)}
+                    {renderTryOnChoiceGroup('年龄', tryOnAgeOptions, tryOnAge, setTryOnAge)}
+                    {renderTryOnChoiceGroup('身高/体量', tryOnHeightOptions, tryOnHeight, setTryOnHeight)}
+                    {renderTryOnChoiceGroup('发型', tryOnHairstyleOptions, tryOnHairstyle, setTryOnHairstyle)}
+                    {renderTryOnChoiceGroup('肤色', tryOnSkinToneOptions, tryOnSkinTone, setTryOnSkinTone)}
+                    {renderTryOnChoiceGroup('身材', tryOnBodyTypeOptions, tryOnBodyType, setTryOnBodyType)}
+                    {renderTryOnChoiceGroup('脸型', tryOnFaceShapeOptions, tryOnFaceShape, setTryOnFaceShape)}
+                    {renderTryOnChoiceGroup('模特风格', tryOnModelStyleOptions, tryOnModelStyle, setTryOnModelStyle)}
+                    {renderTryOnChoiceGroup('场景', tryOnSceneOptions, tryOnScene, setTryOnScene)}
+                  </div>
+
+                  <div>
+                    <FieldLabel>真人质感补充</FieldLabel>
+                    <textarea
+                      className="input min-h-[78px] resize-y"
+                      value={tryOnRealismDetails}
+                      onChange={(event) => setTryOnRealismDetails(event.target.value)}
+                      placeholder="例如：脸颊零星小雀斑、鼻尖小痣、发际线轻微碎发、眼神温柔自然、皮肤保留毛孔纹理"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <FieldLabel>补充要求</FieldLabel>
+                <textarea
+                  className="input min-h-[78px] resize-y"
+                  value={requirements}
+                  onChange={(event) => setRequirements(event.target.value)}
+                  placeholder="例如：23岁韩系女模特，黑长直，干净室内自然光；四个动作都要自然，不要夸张摆拍"
+                />
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <FieldLabel required>模特图</FieldLabel>
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateModelAsset()}
+                    disabled={!referenceImage || !modelAssetEnabled || submitting || isGenerating || isModelAssetGenerating}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isModelAssetGenerating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                    AI生成模特（{modelAssetCost} 积分）
+                  </button>
+                </div>
+                {modelAssetTask.taskStatus === 'failed' && modelAssetTask.syncError && (
+                  <div className="rounded-lg border border-rose-100 bg-white px-3 py-2 text-xs text-rose-600">
+                    {modelAssetTask.syncError}
+                  </div>
+                )}
+                {secPreview ? (
+                  <div className="flex gap-3 rounded-lg border border-white/70 bg-white/80 p-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewImage(secPreview)}
+                      className="h-28 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-100 transition-opacity hover:opacity-90"
+                      title="放大查看模特图"
+                    >
+                      <img src={secPreview} alt="模特图" className="h-full w-full object-cover" />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-slate-900">已选择模特图</div>
+                      <p className="mt-1 text-xs text-slate-500">生成时会参考这个模特的人像特征、体型、发型和气质。</p>
+                      <button
+                        type="button"
+                        onClick={clearSecondary}
+                        className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-rose-600"
+                      >
+                        重新选择
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="cursor-pointer rounded-xl border-2 border-dashed border-blue-200 bg-white/80 p-5 text-center transition-colors hover:border-blue-400"
+                    onClick={() => modelFileRef.current?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files[0];
+                      if (file?.type.startsWith('image/')) void handleModelFileSelect(file);
+                    }}
+                  >
+                    <UserRound size={28} className="mx-auto mb-2 text-blue-400" />
+                    <p className="text-sm font-medium text-slate-700">上传模特图</p>
+                    <p className="mt-1 text-xs text-slate-400">上传后会保存到当前项目的模特分类，也可以先点右上角 AI 生成模特</p>
+                  </div>
+                )}
+                <input
+                  ref={modelFileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void handleModelFileSelect(file);
+                    event.currentTarget.value = '';
+                  }}
+                />
+
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="text-xs font-medium text-slate-500">项目里的模特</div>
+                    {modelImagesLoading && <Loader2 size={14} className="animate-spin text-blue-400" />}
+                  </div>
+                  {modelImages.length > 0 ? (
+                      <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                        {modelImages.map((image) => (
+                          <div
+                            key={image.id}
+                            className={`group relative aspect-[3/4] overflow-hidden rounded-lg border bg-white transition-all ${
+                              secondaryImage?.id === image.id
+                                ? 'border-blue-500 ring-2 ring-blue-100'
+                                : 'border-white/80 hover:border-blue-300'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setPreviewImage(`/uploads/${image.filePath}`)}
+                              className="h-full w-full"
+                              title="放大查看模特图"
+                            >
+                              <img
+                                src={imageAssetUrl(image, 'thumb')}
+                                alt="模特"
+                                className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                selectModelImage(image);
+                              }}
+                              className={`absolute inset-x-1 bottom-1 rounded-md px-1.5 py-1 text-[11px] font-semibold shadow-sm ${
+                                secondaryImage?.id === image.id
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white/90 text-slate-700 hover:bg-blue-600 hover:text-white'
+                              }`}
+                            >
+                              {secondaryImage?.id === image.id ? '已选' : '选择'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-blue-100 bg-white/60 px-3 py-4 text-center text-xs text-slate-400">
+                      当前项目还没有模特图，可以上传一张，或直接 AI 生成一张。
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <FieldLabel>搭配元素</FieldLabel>
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {(analysis?.stylingElements || ['简约鞋履', '干净配饰', '同色系基础搭配', '自然妆发']).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => {
+                        setTryOnStylingElements((current) =>
+                          current.includes(item) ? current.filter((value) => value !== item) : [...current, item],
+                        );
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+                        tryOnStylingElements.includes(item)
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isReshape && (
+            <div className="card space-y-4">
+              <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3">
+                <div className="flex items-start gap-2">
+                  <Sparkles size={18} className="mt-0.5 text-blue-600" />
+                  <div>
+                    <h3 className="font-semibold text-slate-950">先选生意目标，AI再翻译成设计改法</h3>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      默认不用填人群、品类、材质。想控细节时，再打开下面的高级控制。
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {!reshapeAdvancedOpen && (
+                <div className="space-y-4">
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-2">想怎么改</h3>
                     <textarea
@@ -1578,39 +2411,45 @@ return (
                   </div>
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !reshapeAdvancedOpen;
+                  setReshapeAdvancedOpen(next);
+                  setReshapeMode(next ? 'manual' : 'auto');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                <span className="flex items-center gap-2">
+                  <WandSparkles size={16} className="text-blue-500" />
+                  我要自己挑一批改款方案
+                </span>
+                <span className="flex items-center gap-2 text-xs text-slate-400">
+                  {reshapeAdvancedOpen ? '已展开' : '高级可选'}
+                  {reshapeAdvancedOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </span>
+              </button>
             </div>
           )}
 
           {/* 加卖点专用 */}
           {isAddElement && (
-            <div className="card">
-              <div className="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setAddElementMode('manual')}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                    addElementMode === 'manual'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  手动版
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddElementMode('auto')}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                    addElementMode === 'auto'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  自动版
-                </button>
+            <div className="card space-y-4">
+              <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-3">
+                <div className="flex items-start gap-2">
+                  <Sparkles size={18} className="mt-0.5 text-emerald-600" />
+                  <div>
+                    <h3 className="font-semibold text-slate-950">先说卖点方向，不用先懂工艺位置</h3>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      默认让 AI 按品类、材质、褶皱和结构判断怎么加；需要指定图案、位置、工艺时再打开高级控制。
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              {isAutoAddElement ? (
-                <div className="mt-4 space-y-4">
+              {!addElementAdvancedOpen ? (
+                <div className="space-y-4">
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-2">想加什么卖点</h3>
                     <textarea
@@ -1719,6 +2558,25 @@ return (
                   </div>
                 </div>
               ) : null}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !addElementAdvancedOpen;
+                  setAddElementAdvancedOpen(next);
+                  setAddElementMode(next ? 'manual' : 'auto');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                <span className="flex items-center gap-2">
+                  <WandSparkles size={16} className="text-emerald-500" />
+                  我要指定位置 / 图案 / 工艺
+                </span>
+                <span className="flex items-center gap-2 text-xs text-slate-400">
+                  {addElementAdvancedOpen ? '已展开' : '高级可选'}
+                  {addElementAdvancedOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </span>
+              </button>
             </div>
           )}
 
@@ -1759,17 +2617,21 @@ return (
           )}
 
           {/* 品类 */}
-          <CategorySelector
-            value={category}
-            onChange={setCategory}
-            required={requiresCategoryParam}
-            allowAutoOption={showsAutoCategoryConfirm}
-            title={showsAutoCategoryConfirm ? '品类确认' : '品类'}
-          />
-          {showsAutoCategoryConfirm && (
-            <p className="-mt-3 text-xs text-gray-500">
-              不确定就保持 AI判断；如果是套装，请手动选择“套装”，AI 会按完整套装处理。
-            </p>
+          {shouldShowCategorySelector && (
+            <>
+              <CategorySelector
+                value={category}
+                onChange={setCategory}
+                required={requiresCategoryParam}
+                allowAutoOption={showsAutoCategoryConfirm}
+                title={showsAutoCategoryConfirm ? '品类确认' : '品类'}
+              />
+              {showsAutoCategoryConfirm && (
+                <p className="-mt-3 text-xs text-gray-500">
+                  不确定就保持 AI判断；如果是套装，请手动选择“套装”，AI 会按完整套装处理。
+                </p>
+              )}
+            </>
           )}
 
           {isFusion && (
@@ -1865,12 +2727,12 @@ return (
             />
           )}
           {/* 性别/年龄组 */}
-          {!isRecolor && !isAutoReshape && !isAutoAddElement && !isChangeMaterial && !isFusion && !isSeries && (
+          {!isRecolor && !isAutoReshape && !isAutoAddElement && !isChangeMaterial && !isFusion && !isSeries && !isModelAsset && !isTryOn && (
             <GenderSelector value={genderGroup} onChange={(value) => setGenderGroup(value as GenderGroup)} required={requiresManualBaseParams} />
           )}
 
           {/* 材质 */}
-          {!isRecolor && !isAutoReshape && !isAutoAddElement && !isFusion && !isSeries && (
+          {!isRecolor && !isAutoReshape && !isAutoAddElement && !isFusion && !isSeries && !isModelAsset && !isTryOn && (
             isChangeMaterial ? (
               <MaterialSelector
                 value=""
@@ -1888,40 +2750,31 @@ return (
           {/* 加卖点-指定版：老板语言优先，不做粗糙贴图定位 */}
           {isAddElement && addElementMode === 'manual' && (
             <div className="card">
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddManualType('element');
-                    setPatternSource('library');
-                  }}
-                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    addManualType === 'element' && patternSource === 'library'
-                      ? 'border-brand-500 bg-brand-50 text-brand-700'
-                      : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  指定卖点方向
-                </button>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setAddManualType('element');
                     setPatternSource('ai');
+                    setPatternPosition(DEFAULT_POSITION_KEY);
+                    setAddElementCostLevel((value) => value || DEFAULT_ADD_ELEMENT_COST_KEY);
                   }}
                   className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    addManualType === 'element' && patternSource === 'ai'
+                    addManualType === 'element'
                       ? 'border-brand-500 bg-brand-50 text-brand-700'
                       : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
                   }`}
                 >
-                  局部加细节
+                  卖点细节设置
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setAddManualType('pattern');
                     setPatternSource('upload');
+                    setPatternPosition(DEFAULT_POSITION_KEY);
+                    setPatternFusionMode((value) => value || DEFAULT_PATTERN_FUSION_KEY);
+                    setPatternIntensity((value) => value || DEFAULT_PATTERN_INTENSITY_KEY);
                   }}
                   className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                     addManualType === 'pattern'
@@ -1933,76 +2786,66 @@ return (
                 </button>
               </div>
 
-              {addManualType === 'element' && (
-                <div className="mt-4 space-y-4">
-                  <div>
-                    <h3 className="font-semibold text-gray-900 mb-2">想强化什么卖点？</h3>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {[
-                        '更显瘦',
-                        '更甜美',
-                        '更高级',
-                        '更适合直播',
-                        '更有差异化',
-                        '更年轻潮流',
-                        '更实穿通勤',
-                        '更有设计感',
-                        '更适合小个子',
-                      ].map((item) => (
-                        <button
-                          key={item}
-                          type="button"
-                          onClick={() => {
-                            const current = requirements
-                              .split('、')
-                              .map((text) => text.trim())
-                              .filter(Boolean);
-                            const next = current.includes(item)
-                              ? current.filter((text) => text !== item)
-                              : [...current, item];
-                            setRequirements(next.join('、'));
-                          }}
-                          className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
-                            requirements.includes(item)
-                              ? 'border-brand-500 bg-brand-50 text-brand-700'
-                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
-                          }`}
-                        >
-                          {item}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+	              {addManualType === 'element' && (
+	                <div className="mt-4 space-y-4">
+	                  <div>
+	                    <FieldLabel>想卖什么感觉？</FieldLabel>
+	                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+	                      {addElementSellingDirectionOptions.map((item) => (
+	                        <button
+	                          key={item.key || item.label}
+	                          type="button"
+	                          onClick={() => {
+	                            const current = requirements
+	                              .split('、')
+	                              .map((text) => text.trim())
+	                              .filter(Boolean);
+	                            const next = current.includes(item.label)
+	                              ? current.filter((text) => text !== item.label)
+	                              : [...current, item.label];
+	                            setRequirements(next.join('、'));
+	                          }}
+	                          className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+	                            selectedSellingDirectionLabels.includes(item.label)
+	                              ? 'border-brand-500 bg-brand-50 text-brand-700'
+	                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+	                          }`}
+	                        >
+	                          {item.label}
+	                        </button>
+	                      ))}
+	                    </div>
+	                  </div>
 
-                  <div>
-                    <h3 className="font-semibold text-gray-900 mb-2">可以加在哪些位置？</h3>
-                    <div className="flex flex-wrap gap-2">
-                      {['AI判断位置', '领口', '袖口', '胸前', '腰部', '下摆', '背部', '肩部', '口袋附近'].map((pos) => (
-                        <button
-                          key={pos}
-                          type="button"
-                          onClick={() => setPatternPosition(pos)}
-                          className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-                            patternPosition === pos
-                              ? 'bg-brand-600 text-white'
-                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                          }`}
-                        >
-                          {pos}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+	                  <div>
+	                    <FieldLabel required>加在哪里？</FieldLabel>
+	                    <div className="flex flex-wrap gap-2">
+	                      {addElementPositionOptions.map((pos) => (
+	                        <button
+	                          key={pos.key || pos.label}
+	                          type="button"
+	                          onClick={() => setPatternPosition(pos.key || pos.label)}
+	                          className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
+	                            patternPosition === pos.label || patternPosition === pos.key
+	                              ? 'bg-brand-600 text-white'
+	                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+	                          }`}
+	                        >
+	                          {pos.label}
+	                        </button>
+	                      ))}
+	                    </div>
+	                  </div>
 
-                  <div>
-                    <h3 className="font-semibold text-gray-900 mb-2">局部细节类型（可选）</h3>
-                    <div className="flex flex-wrap gap-2">
-                    {ADD_ON_ELEMENTS.map((el) => (
-                      <button
-                        key={el.key}
-                        type="button"
-                        onClick={() => {
-                          const isSelected = selectedElements.includes(el.key);
+	                  <div>
+	                    <FieldLabel>加什么细节？</FieldLabel>
+	                    <div className="flex flex-wrap gap-2">
+	                    {addElementDetailTypeOptions.map((el) => (
+	                      <button
+	                        key={el.key || el.label}
+	                        type="button"
+	                        onClick={() => {
+	                          const isSelected = selectedElements.includes(el.key);
                           setSelectedElements(
                             isSelected
                               ? selectedElements.filter((k) => k !== el.key)
@@ -2014,15 +2857,35 @@ return (
                             ? 'bg-brand-600 text-white'
                             : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
-                      >
-                        {el.label}
-                      </button>
-                    ))}
-                    </div>
-                  </div>
+	                      >
+	                        {el.label}
+	                      </button>
+	                    ))}
+	                    </div>
+	                  </div>
+
+	                  <div>
+	                    <FieldLabel required>成本工艺强度</FieldLabel>
+	                    <div className="grid grid-cols-2 gap-2">
+	                      {addElementCostLevelOptions.map((item) => (
+	                        <button
+	                          key={item.key || item.label}
+	                          type="button"
+	                          onClick={() => setAddElementCostLevel(item.key)}
+	                          className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+	                            addElementCostLevel === item.key
+	                              ? 'border-brand-500 bg-brand-50 text-brand-700'
+	                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+	                          }`}
+	                        >
+	                          {item.label}
+	                        </button>
+	                      ))}
+	                    </div>
+	                  </div>
 
                   <div>
-                    <h3 className="font-semibold text-gray-900 mb-2">补充说明</h3>
+                    <FieldLabel>补充说明</FieldLabel>
                     <textarea
                       className="input min-h-[76px] resize-y"
                       value={patternDescription}
@@ -2035,32 +2898,72 @@ return (
 
               {addManualType === 'pattern' && (
                 <div className="mt-4 space-y-4">
-                  <div className="rounded-lg border border-amber-100 bg-amber-50/60 p-3 text-sm text-amber-800">
-                    图案参考融合会让 AI 参考图案风格和大致位置，自然融合到衣服上；不做像贴图工具一样的精准定位。
+                  <div className="rounded-lg border border-blue-100 bg-blue-50/70 p-3 text-sm text-blue-800">
+                    上传或选择图案后，只需要告诉 AI 放哪里、做成什么工艺、要多明显；AI 会按品类、材质、褶皱和结构自动贴合，不走复杂画布。
                   </div>
 
                   <div>
-                    <h3 className="font-semibold text-gray-900 mb-2">大致位置</h3>
+                    <FieldLabel required>图案放哪里？</FieldLabel>
                     <div className="flex flex-wrap gap-2">
-                      {PATTERN_POSITIONS.map((pos) => (
+                      {addElementPositionOptions.map((pos) => (
                         <button
-                          key={pos}
+                          key={pos.key || pos.label}
                           type="button"
-                          onClick={() => setPatternPosition(pos)}
+                          onClick={() => setPatternPosition(pos.key || pos.label)}
                           className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-                            patternPosition === pos
+                            patternPosition === pos.key || patternPosition === pos.label
                               ? 'bg-brand-600 text-white'
                               : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                           }`}
                         >
-                          {pos}
+                          {pos.label}
                         </button>
                       ))}
                     </div>
                   </div>
 
                   <div>
-                    <h3 className="font-semibold text-gray-900 mb-2">图案来源</h3>
+                    <FieldLabel required>做成什么效果？</FieldLabel>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {patternFusionModeOptions.map((item) => (
+                        <button
+                          key={item.key || item.label}
+                          type="button"
+                          onClick={() => setPatternFusionMode(item.key || item.label)}
+                          className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+                            patternFusionMode === item.key || patternFusionMode === item.label
+                              ? 'border-brand-500 bg-brand-50 text-brand-700'
+                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <FieldLabel required>要多明显？</FieldLabel>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                      {patternIntensityOptions.map((item) => (
+                        <button
+                          key={item.key || item.label}
+                          type="button"
+                          onClick={() => setPatternIntensity(item.key || item.label)}
+                          className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+                            patternIntensity === item.key || patternIntensity === item.label
+                              ? 'border-brand-500 bg-brand-50 text-brand-700'
+                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <FieldLabel required>图案来源</FieldLabel>
                     <div className="grid grid-cols-3 gap-2">
                       {[
                         { key: 'ai', label: 'AI生成' },
@@ -2088,6 +2991,7 @@ return (
 
                   {patternSource === 'upload' && (
                     <div>
+                      <FieldLabel required>上传图案</FieldLabel>
                       {secPreview ? (
                         <div className="relative rounded-lg border border-gray-200 bg-gray-50 overflow-hidden">
                           <img src={secPreview} alt="图案参考" className="w-full max-h-[220px] object-contain" />
@@ -2119,13 +3023,13 @@ return (
 
                   {patternSource === 'library' && (
                     <div>
-                      <h3 className="font-semibold text-gray-900 mb-2">选择图案方向</h3>
+                      <FieldLabel>选择图案方向</FieldLabel>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {PATTERN_LIBRARY.map((item) => (
                           <button
                             key={item.label}
                             type="button"
-                            onClick={() => setSelectedPatternLibrary(item.prompt)}
+                            onClick={() => setSelectedPatternLibrary(selectedPatternLibrary === item.prompt ? '' : item.prompt)}
                             className={`min-h-[38px] rounded-lg border px-2 py-2 text-sm transition-colors ${
                               selectedPatternLibrary === item.prompt
                                 ? 'border-brand-500 bg-brand-50 text-brand-700'
@@ -2141,12 +3045,24 @@ return (
 
                   {patternSource === 'ai' && (
                     <div>
-                      <h3 className="font-semibold text-gray-900 mb-2">图案描述</h3>
+                      <FieldLabel>图案描述</FieldLabel>
                       <textarea
                         className="input min-h-[76px] resize-y"
                         value={patternDescription}
                         onChange={(e) => setPatternDescription(e.target.value)}
                         placeholder="例如：美式复古字母、可爱小熊、国潮龙纹、黑白小花满印"
+                      />
+                    </div>
+                  )}
+
+                  {patternSource !== 'ai' && (
+                    <div>
+                      <FieldLabel>补充要求</FieldLabel>
+                      <textarea
+                        className="input min-h-[76px] resize-y"
+                        value={patternDescription}
+                        onChange={(e) => setPatternDescription(e.target.value)}
+                        placeholder="例如：保持图案清晰，但要顺着面料褶皱融合；不要像贴纸；适合这件衣服的品类和材质"
                       />
                     </div>
                   )}
@@ -2156,7 +3072,7 @@ return (
           )}
 
           {/* AI智能分析多样性选项 */}
-          {!isRecolor && !isAutoReshape && !isAddElement && !isChangeMaterial && !isFusion && !isSeries && (
+          {!isRecolor && !isAutoReshape && !isAddElement && !isChangeMaterial && !isFusion && !isSeries && !isModelAsset && !isTryOn && (
             <div className="card">
               <button
                 type="button"
@@ -2261,7 +3177,7 @@ return (
           )}
 
           {/* 需求描述 */}
-          {!isFusion && !isSeries && !isAutoReshape && !isAutoAddElement && <div className="card">
+          {!isFusion && !isSeries && !isModelAsset && !isTryOn && !isAutoReshape && !isAutoAddElement && <div className="card">
             <h3 className="font-semibold text-gray-900 mb-2">
               {isRecolor ? '补充说明（可选）' : '改款需求（可选）'}
             </h3>
@@ -2274,7 +3190,7 @@ return (
           </div>}
 
           {/* 手动改版型：生成可选方案 */}
-          {!isRecolor && !isAutoReshape && !isAddElement && !isChangeMaterial && !isFusion && !isSeries && (
+          {!isRecolor && !isAutoReshape && !isAddElement && !isChangeMaterial && !isFusion && !isSeries && !isModelAsset && !isTryOn && (
             <>
               <button
                 onClick={handleAiAnalyze}
@@ -2284,14 +3200,14 @@ return (
                 {aiAnalysisLoading ? (
                   <><Loader2 size={20} className="animate-spin" /> 正在生成方案...</>
                 ) : (
-                  <><Sparkles size={20} /> 生成40个改款方案</>
+                  <><Sparkles size={20} /> 生成一批可选改法</>
                 )}
               </button>
             </>
           )}
 
           {/* AI智能分析款式选择 */}
-          {!isRecolor && !isAutoReshape && !isAddElement && !isChangeMaterial && !isFusion && !isSeries && (
+          {!isRecolor && !isAutoReshape && !isAddElement && !isChangeMaterial && !isFusion && !isSeries && !isModelAsset && !isTryOn && (
             <AiVariantPicker
               variants={aiAnalysisResults}
               selectedVariants={selectedVariants}
@@ -2306,7 +3222,7 @@ return (
 
           {missingManualBaseParams && (
             <div className="text-amber-700 text-sm bg-amber-50 rounded-lg p-3">
-              手动模式需要先选择适用人群、品类和材质，才能进行 AI 分析或生成。
+              高级控制需要先选择适用人群、品类和材质，才能进行 AI 分析或生成。
             </div>
           )}
 
@@ -2318,7 +3234,7 @@ return (
 
           {isManualReshape && !missingManualBaseParams && manualReshapeMissingAiVariants && (
             <div className="text-amber-700 text-sm bg-amber-50 rounded-lg p-3">
-              改个版型手动版需要先生成40种改款方案后才能生成。
+              高级控制需要先生成一批可选改法后才能生成。
             </div>
           )}
 
@@ -2340,11 +3256,11 @@ return (
               <><Loader2 size={20} className="animate-spin" /> 正在出图...</>
             ) : isTerminal ? (
               <>
-                 <Sparkles size={20} /> {retrySubmitLabel}（{featConfig?.defaultPointsCost} 积分）
+                 <Sparkles size={20} /> {retrySubmitLabel}（{currentFeatureCost} 积分）
               </>
             ) : (
               <>
-                 <Sparkles size={20} /> {primarySubmitLabel}（{featConfig?.defaultPointsCost} 积分）
+                 <Sparkles size={20} /> {primarySubmitLabel}（{currentFeatureCost} 积分）
               </>
             )}
           </button>
@@ -2384,12 +3300,14 @@ return (
             selectedElementLabels={selectedElementLabels}
             bossPlanItems={bossPlanItems}
             variantLabels={selectedVariantLabels}
+            canExtractSingle={canExtractSingleFromResult}
+            showBossDecision={!isTryOn}
             emptyPrompt="开始生成"
             onPreview={setPreviewImage}
             onDownload={() => handleDownload()}
             onWorkbench={() => navigate(`/workbench/${taskResult.id}`)}
             onRegenerate={handleRegenerate}
-            onReset={handleReset}
+            onRetrySubmit={handleSubmit}
             getCategoryLabel={getCategoryLabel}
           />
         </div>

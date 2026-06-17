@@ -44,6 +44,10 @@ export default function ModelsPage() {
         <h1 className="text-2xl font-bold text-gray-900">模型管理</h1>
       </div>
 
+      <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+        当前页面控制分析/生图分别启用哪一个模型；API Key 优先使用用户管理里单独配置的用户 Key，未配置时回落到服务器全局 Key。
+      </div>
+
       <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -73,9 +77,12 @@ export default function ModelsPage() {
                   </td>
                   <td className="py-3 text-gray-500 text-xs max-w-[200px] truncate">{m.endpoint}</td>
                   <td className="py-3">
-                    <span className={`badge ${m.keyConfigured ? 'badge-success' : 'badge-danger'}`}>
-                      {m.keyConfigured ? '已配置' : '未配置'}
-                    </span>
+                    <div className="flex flex-col items-start gap-1">
+                      <span className={`badge ${m.keyConfigured ? 'badge-success' : 'badge-danger'}`}>
+                        {m.keyConfigured ? '已配置' : '未配置'}
+                      </span>
+                      <span className="text-[11px] text-gray-400">{m.keySource || '环境变量'}</span>
+                    </div>
                   </td>
                   <td className="py-3 font-medium">{m.costPerCall}</td>
                   <td className="py-3">

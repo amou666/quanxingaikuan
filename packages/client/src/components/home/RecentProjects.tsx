@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import type { StyleProject } from '@fashionai/shared';
+import { uploadUrl } from '../../utils/imageUrl';
 
 interface RecentProjectsProps {
   projects: StyleProject[];
@@ -8,7 +10,7 @@ interface RecentProjectsProps {
 }
 
 /**
- * 首页"最近项目"网格组件。
+ * 首页“继续做”网格组件。
  *
  * 设计要点：
  * - 移动端：横向滚动（mobile-scroll-hide）
@@ -21,7 +23,7 @@ export default function RecentProjects({ projects, thumbnails, onSelect }: Recen
   return (
     <section className="glass-panel overflow-hidden p-6 lg:p-8">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-base font-semibold text-slate-950">最近项目</h3>
+        <h3 className="text-base font-semibold text-slate-950">继续做一款衣服</h3>
       </div>
       <div className="-mx-6 px-6 lg:mx-0 lg:px-0">
         {/* 移动端：横向滚动 */}
@@ -63,6 +65,9 @@ interface ProjectCardProps {
 }
 
 function ProjectCard({ project, thumbnail, onSelect, className = '' }: ProjectCardProps) {
+  const [broken, setBroken] = useState(false);
+  const imageSrc = thumbnail && !broken ? uploadUrl(thumbnail) : '/empty-image.svg';
+
   return (
     <button
       type="button"
@@ -70,17 +75,20 @@ function ProjectCard({ project, thumbnail, onSelect, className = '' }: ProjectCa
       className={`group relative flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-all hover:border-blue-300 hover:shadow-md hover:shadow-blue-500/5 ${className}`}
     >
       <div className="aspect-[3/4] bg-slate-100 overflow-hidden">
-        {thumbnail ? (
+        {imageSrc ? (
           <img
-            src={`/uploads/${thumbnail}`}
+            src={imageSrc}
             alt={project.name}
             className="h-full w-full object-cover transition-transform group-hover:scale-105"
+            loading="lazy"
+            decoding="async"
             onError={(e) => {
-              (e.target as HTMLImageElement).style.display = 'none';
+              if (!broken) setBroken(true);
+              else (e.target as HTMLImageElement).style.display = 'none';
             }}
           />
         ) : (
-          <img src="/empty-image.svg" alt="暂无图片" className="h-full w-full object-cover" />
+          <img src="/empty-image.svg" alt="暂无图片" className="h-full w-full object-cover" loading="lazy" decoding="async" />
         )}
       </div>
       <div className="px-3 py-2.5">

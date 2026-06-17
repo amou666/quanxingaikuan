@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   CheckCircle,
-  ChevronLeft,
+  Coins,
   Download,
   FileText,
   Loader2,
@@ -16,17 +16,22 @@ import {
   analyzeFactoryParams,
   createSampleTask,
   createTask,
+  getOptions,
   getSelectionItem,
   getTask,
   updateSampleTask,
   updateSelectionItem,
   uploadImage,
   unwrapApiData,
+  type OptionItem,
   type SelectionBoardItem,
 } from '../api/client';
+import BackButton from '../components/common/BackButton';
+import StyleFlowProgress from '../components/common/StyleFlowProgress';
 import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
 import { useToast } from '../components/common/ToastProvider';
 import { useAuth } from '../contexts/AuthContext';
+import { useFeaturePricing } from '../hooks/useFeaturePricing';
 import { usePolling } from '../hooks/usePolling';
 import {
   buildTechPackCoverCanvas,
@@ -38,21 +43,46 @@ import {
   getSizeSpec,
   getTechPackTextSections,
   imageSrcToCanvas,
+  limitSizeColumns,
 } from '../features/techPack/techPackExport';
 
 const AUDIENCE_OPTIONS = ['男装', '女装', '男童', '女童', '中性', '不确定'];
+const DEFAULT_SAMPLE_SIZE_PRESETS: OptionItem[] = [
+  { key: 's', label: 'S' },
+  { key: 'm', label: 'M' },
+  { key: 'l', label: 'L' },
+  { key: 'xl', label: 'XL' },
+  { key: '80', label: '80' },
+  { key: '90', label: '90' },
+  { key: '100', label: '100' },
+];
+const DEFAULT_SIZE_RANGE_PRESETS: OptionItem[] = [
+  { key: 's_xl', label: 'S-XL' },
+  { key: 'xs_xl', label: 'XS-XL' },
+  { key: 'xl_5xl', label: 'XL-5XL' },
+  { key: '80_120', label: '80-120' },
+  { key: '90_120', label: '90-120' },
+];
 const TASK_DONE_STATUSES = ['succeeded', 'failed', 'refunded'];
 
 type TechPackInput = {
   audience: string;
   sampleSize: string;
   sizeRange: string;
+  sampleSizePresetKey?: string;
+  sizeRangePresetKey?: string;
+  neckLabelImageId?: string;
+  neckLabelImagePath?: string;
+  neckLabelOriginalName?: string;
 };
 
 type TechPackState = {
   styleViewTask: any | null;
   cadViewTask: any | null;
   creatingViews: boolean;
+  creatingStyleView: boolean;
+  creatingCadView: boolean;
+  pendingCadAfterStyle: boolean;
   dataLoading: boolean;
   params: any | null;
   sheetPreview: string;
@@ -82,6 +112,11 @@ type SizeTableDraft = {
     name: string;
     values: Record<string, string>;
   }>;
+};
+
+type TechPackDetailSectionDraft = {
+  title: string;
+  body: string;
 };
 
 const DEFAULT_INPUT: TechPackInput = {
@@ -119,6 +154,9 @@ const DEFAULT_STATE: TechPackState = {
   styleViewTask: null,
   cadViewTask: null,
   creatingViews: false,
+  creatingStyleView: false,
+  creatingCadView: false,
+  pendingCadAfterStyle: false,
   dataLoading: false,
   params: null,
   sheetPreview: '',
@@ -168,9 +206,11 @@ function toPlainText(value: unknown): string {
 function normalizeSizeTable(params: any): SizeTableDraft {
   const sizeSpec = getSizeSpec(params) || {};
   const measurements = getSizeMeasurements(params);
-  const sizes: string[] = Array.isArray(sizeSpec.sizeRange) && sizeSpec.sizeRange.length > 0
-    ? sizeSpec.sizeRange.map((size: unknown) => String(size))
-    : ['XS', 'S', 'M', 'L', 'XL'];
+  const sizes: string[] = limitSizeColumns(
+    Array.isArray(sizeSpec.sizeRange) && sizeSpec.sizeRange.length > 0
+      ? sizeSpec.sizeRange
+      : ['XS', 'S', 'M', 'L', 'XL'],
+  );
   const rows = measurements.length > 0
     ? measurements.slice(0, 8).map((measurement: any) => ({
         name: String(measurement.name || measurement.item || ''),
@@ -225,12 +265,76 @@ function deriveProductionSheetDraft(
   };
 }
 
+function normalizeDetailSections(sections: TechPackDetailSectionDraft[]): TechPackDetailSectionDraft[] {
+  return sections
+    .map((section) => ({
+      title: section.title.trim(),
+      body: section.body.trim(),
+    }))
+    .filter((section) => section.title && section.body);
+}
+
+function deriveDetailSections(params: any, input: Pick<TechPackInput, 'sampleSize' | 'sizeRange'>): TechPackDetailSectionDraft[] {
+  if (!params) return [];
+  return getTechPackTextSections(params, {
+    sampleSize: input.sampleSize,
+    sizeRange: input.sizeRange,
+  }).map(([title, body]) => ({ title, body }));
+}
+
+function attachManualDetailSections(params: any, sections: TechPackDetailSectionDraft[]) {
+  return {
+    ...(params || {}),
+    manualDetailSections: normalizeDetailSections(sections),
+  };
+}
+
 function stripLargeSnapshotFields(patch: Record<string, any>) {
   const next = { ...patch };
   if (typeof next.sheetPreview === 'string' && next.sheetPreview.startsWith('data:')) {
     delete next.sheetPreview;
   }
   return next;
+}
+
+function normalizeEnabledOptions(options: OptionItem[], fallback: OptionItem[]) {
+  const enabled = options
+    .filter((option) => option && option.key !== undefined && option.label && option.isEnabled !== false)
+    .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0))
+    .map((option) => ({
+      ...option,
+      key: String(option.key),
+      label: String(option.label),
+    }));
+  return enabled.length > 0 ? enabled : fallback;
+}
+
+function getAudienceGenderGroup(audience?: string) {
+  const normalized = (audience || '').trim();
+  const map: Record<string, string> = {
+    男装: 'men',
+    女装: 'women',
+    男童: 'boys',
+    女童: 'girls',
+    童装: 'kids',
+    中性: 'unisex',
+  };
+  return map[normalized] || undefined;
+}
+
+function getThreeViewAudienceRequirement(audience?: string) {
+  const normalized = (audience || '').trim();
+  if (!normalized || normalized === '不确定') return '';
+  return `用户已选择适用人群：${normalized}。必须按${normalized}的版型比例和设计语言生成，不要改成其他性别或年龄段。`;
+}
+
+function getNeckLabelImageUrl(input: TechPackInput) {
+  return input.neckLabelImagePath ? `/uploads/${input.neckLabelImagePath}` : '';
+}
+
+function getNeckLabelRequirement(input: TechPackInput) {
+  if (!input.neckLabelImageId) return '';
+  return '用户上传了领标参考图，第二张参考图就是领标图案。必须把该领标作为小型缝制领标放在服装对应的后领/内后领口位置，尺寸真实克制，随衣服透视和褶皱自然贴合。不要把领标放大成胸前图案、吊牌、水印、角标或页面文字；没有可见后领位置时，仅在最合理的内领标位置表现。';
 }
 
 function formatGenerationError(message: unknown, fallback: string) {
@@ -249,23 +353,36 @@ function formatGenerationError(message: unknown, fallback: string) {
 
 export default function SamplePackPage() {
   const { id } = useParams();
-  const navigate = useNavigate();
   const toast = useToast();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
+  const { map: featurePricingMap } = useFeaturePricing();
   const [item, setItem] = useState<SelectionBoardItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState<TechPackInput>(DEFAULT_INPUT);
+  const [inputDirty, setInputDirty] = useState(false);
+  const [sampleSizePresets, setSampleSizePresets] = useState<OptionItem[]>(DEFAULT_SAMPLE_SIZE_PRESETS);
+  const [sizeRangePresets, setSizeRangePresets] = useState<OptionItem[]>(DEFAULT_SIZE_RANGE_PRESETS);
   const [productionSheet, setProductionSheet] = useState<ProductionSheetDraft>(DEFAULT_PRODUCTION_SHEET);
+  const [detailSections, setDetailSections] = useState<TechPackDetailSectionDraft[]>([]);
   const [state, setState] = useState<TechPackState>(DEFAULT_STATE);
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
   const [joiningSample, setJoiningSample] = useState(false);
   const [savingSheetPreview, setSavingSheetPreview] = useState(false);
+  const [savingDetailSections, setSavingDetailSections] = useState(false);
+  const [neckLabelUploading, setNeckLabelUploading] = useState(false);
+  const inputPersistTimerRef = useRef<number | null>(null);
+  const inputPersistSeqRef = useRef(0);
+  const cadAutoCreatingRef = useRef(false);
 
   const imageUrl = getImageUrl(item);
   const snapshot = useMemo(() => getTechPackSnapshot(item), [item]);
-  const styleViewRunning = Boolean(state.styleViewTask?.id && !TASK_DONE_STATUSES.includes(state.styleViewTask.status || ''));
-  const cadViewRunning = Boolean(state.cadViewTask?.id && !TASK_DONE_STATUSES.includes(state.cadViewTask.status || ''));
-  const viewGenerating = state.creatingViews || styleViewRunning || cadViewRunning;
+  const styleViewRunning = Boolean(
+    state.creatingStyleView || (state.styleViewTask?.id && !TASK_DONE_STATUSES.includes(state.styleViewTask.status || '')),
+  );
+  const cadViewRunning = Boolean(
+    state.creatingCadView || (state.cadViewTask?.id && !TASK_DONE_STATUSES.includes(state.cadViewTask.status || '')),
+  );
+  const viewGenerating = state.creatingViews || styleViewRunning || cadViewRunning || state.pendingCadAfterStyle;
   const styleViewDone = state.styleViewTask?.status === 'succeeded' && state.styleViewTask?.resultImage;
   const cadViewDone = state.cadViewTask?.status === 'succeeded' && state.cadViewTask?.resultImage;
   const viewDone = Boolean(styleViewDone && cadViewDone);
@@ -276,6 +393,10 @@ export default function SamplePackPage() {
   const canExport = Boolean(viewDone && dataDone);
   const styleViewImageUrl = state.styleViewTask?.resultImage?.filePath ? `/uploads/${state.styleViewTask.resultImage.filePath}` : '';
   const cadViewImageUrl = state.cadViewTask?.resultImage?.filePath ? `/uploads/${state.cadViewTask.resultImage.filePath}` : '';
+  const neckLabelImageUrl = getNeckLabelImageUrl(input);
+  const sampleStyleViewCost = featurePricingMap.sample_style_view?.pointsCost ?? 10;
+  const sampleLineViewCost = featurePricingMap.sample_line_view?.pointsCost ?? 10;
+  const sampleFactoryDataCost = featurePricingMap.sample_factory_data?.pointsCost ?? 5;
 
   const loadItem = useCallback(async () => {
     if (!id) return;
@@ -287,20 +408,27 @@ export default function SamplePackPage() {
       const nextSnapshot = getTechPackSnapshot(nextItem);
       if (nextSnapshot?.input) {
         setInput({ ...DEFAULT_INPUT, ...nextSnapshot.input });
+      } else {
+        setInput(DEFAULT_INPUT);
       }
+      setInputDirty(false);
       if (nextSnapshot?.productionSheet) {
         setProductionSheet({ ...DEFAULT_PRODUCTION_SHEET, ...nextSnapshot.productionSheet });
       }
+      setDetailSections(nextSnapshot?.params ? deriveDetailSections(nextSnapshot.params, nextSnapshot.input || DEFAULT_INPUT) : []);
       if (nextSnapshot) {
         setState({
           ...DEFAULT_STATE,
           styleViewTask: nextSnapshot.styleViewTask || null,
           cadViewTask: nextSnapshot.cadViewTask || null,
+          pendingCadAfterStyle: Boolean(nextSnapshot.pendingCadAfterStyle),
           params: nextSnapshot.params || null,
           sheetPreview: nextSnapshot.sheetImagePath
             ? `/uploads/${nextSnapshot.sheetImagePath}`
             : nextSnapshot.sheetPreview || '',
         });
+      } else {
+        setState(DEFAULT_STATE);
       }
     } catch (err: any) {
       toast.error(err?.message || '打样包加载失败');
@@ -312,6 +440,29 @@ export default function SamplePackPage() {
   useEffect(() => {
     loadItem();
   }, [loadItem]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPresets = async () => {
+      try {
+        const [sampleSizeRes, sizeRangeRes] = await Promise.all([
+          getOptions('sample_size_preset'),
+          getOptions('sample_size_range_preset'),
+        ]);
+        if (cancelled) return;
+        setSampleSizePresets(normalizeEnabledOptions(unwrapApiData<OptionItem[]>(sampleSizeRes) || [], DEFAULT_SAMPLE_SIZE_PRESETS));
+        setSizeRangePresets(normalizeEnabledOptions(unwrapApiData<OptionItem[]>(sizeRangeRes) || [], DEFAULT_SIZE_RANGE_PRESETS));
+      } catch {
+        if (cancelled) return;
+        setSampleSizePresets(DEFAULT_SAMPLE_SIZE_PRESETS);
+        setSizeRangePresets(DEFAULT_SIZE_RANGE_PRESETS);
+      }
+    };
+    loadPresets();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const patchState = useCallback((patch: Partial<TechPackState>) => {
     setState((prev) => ({ ...prev, ...patch }));
@@ -361,6 +512,129 @@ export default function SamplePackPage() {
     [ensureSampleTask, item, snapshot],
   );
 
+  useEffect(() => {
+    if (!inputDirty || loading || !item) return undefined;
+    if (inputPersistTimerRef.current) {
+      window.clearTimeout(inputPersistTimerRef.current);
+    }
+    const persistSeq = inputPersistSeqRef.current + 1;
+    inputPersistSeqRef.current = persistSeq;
+    inputPersistTimerRef.current = window.setTimeout(() => {
+      persistSnapshot({ input }).finally(() => {
+        if (inputPersistSeqRef.current === persistSeq) {
+          setInputDirty(false);
+        }
+      });
+    }, 500);
+    return () => {
+      if (inputPersistTimerRef.current) {
+        window.clearTimeout(inputPersistTimerRef.current);
+      }
+    };
+  }, [input, inputDirty, item, loading, persistSnapshot]);
+
+  useEffect(() => {
+    return () => {
+      if (inputPersistTimerRef.current) {
+        window.clearTimeout(inputPersistTimerRef.current);
+      }
+    };
+  }, []);
+
+  const updateInput = useCallback((next: TechPackInput) => {
+    setInput(next);
+    setInputDirty(true);
+  }, []);
+
+  const updateDetailSection = useCallback((index: number, patch: Partial<TechPackDetailSectionDraft>) => {
+    setDetailSections((prev) => prev.map((section, idx) => (idx === index ? { ...section, ...patch } : section)));
+  }, []);
+
+  const saveDetailSections = useCallback(async () => {
+    if (!state.params) {
+      toast.warn('请先生成详细资料初稿');
+      return;
+    }
+    const normalized = normalizeDetailSections(detailSections);
+    if (normalized.length === 0) {
+      toast.warn('详细资料不能为空');
+      return;
+    }
+    setSavingDetailSections(true);
+    try {
+      const nextParams = attachManualDetailSections(state.params, normalized);
+      setDetailSections(normalized);
+      patchState({ params: nextParams });
+      await persistSnapshot({
+        input,
+        params: nextParams,
+        productionSheet,
+        sheetImageId: snapshot?.sheetImageId || null,
+        sheetImagePath: snapshot?.sheetImagePath || null,
+      });
+      toast.success('详细资料已保存');
+    } catch (err: any) {
+      toast.error(err?.message || '详细资料保存失败');
+    } finally {
+      setSavingDetailSections(false);
+    }
+  }, [detailSections, input, persistSnapshot, productionSheet, patchState, snapshot, state.params, toast]);
+
+  const selectSampleSizePreset = useCallback((option: OptionItem) => {
+    updateInput({
+      ...input,
+      sampleSize: option.label,
+      sampleSizePresetKey: option.key,
+    });
+  }, [input, updateInput]);
+
+  const selectSizeRangePreset = useCallback((option: OptionItem) => {
+    updateInput({
+      ...input,
+      sizeRange: option.label,
+      sizeRangePresetKey: option.key,
+    });
+  }, [input, updateInput]);
+
+  const handleNeckLabelUpload = useCallback(async (file?: File | null) => {
+    if (!file || !item) return;
+    if (!file.type.startsWith('image/')) {
+      toast.warn('请上传图片格式的领标文件');
+      return;
+    }
+    setNeckLabelUploading(true);
+    try {
+      const res = await uploadImage(file, {
+        styleProjectId: item.styleProjectId || undefined,
+        role: 'neck_label',
+      });
+      const image = unwrapApiData<any>(res);
+      if (!image?.id || !image?.filePath) {
+        throw new Error('领标上传失败');
+      }
+      updateInput({
+        ...input,
+        neckLabelImageId: image.id,
+        neckLabelImagePath: image.filePath,
+        neckLabelOriginalName: image.originalName || file.name,
+      });
+      toast.success('领标已上传');
+    } catch (err: any) {
+      toast.error(err?.message || '领标上传失败');
+    } finally {
+      setNeckLabelUploading(false);
+    }
+  }, [input, item, toast, updateInput]);
+
+  const removeNeckLabel = useCallback(() => {
+    updateInput({
+      ...input,
+      neckLabelImageId: '',
+      neckLabelImagePath: '',
+      neckLabelOriginalName: '',
+    });
+  }, [input, updateInput]);
+
   const pollTechPackTasks = useCallback(async () => {
     const patches: Partial<TechPackState> = {};
     try {
@@ -377,7 +651,7 @@ export default function SamplePackPage() {
         const task = unwrapApiData<any>(res);
         patches.cadViewTask = task;
         if (task.status === 'failed') {
-          patches.viewError = formatGenerationError(task.errorMessage, 'CAD 技术图生成失败');
+          patches.viewError = formatGenerationError(task.errorMessage, '线稿三视图生成失败');
         }
       }
       if (Object.keys(patches).length > 0) {
@@ -424,37 +698,126 @@ export default function SamplePackPage() {
     }
   };
 
-  const createTechPackViews = async () => {
+  const getTechPackViewPayload = (kind: 'style' | 'cad') => {
     if (!item) return null;
-    patchState({ creatingViews: true, viewError: '' });
+    const genderGroup = getAudienceGenderGroup(input.audience);
+    const audienceRequirement = getThreeViewAudienceRequirement(input.audience);
+    const neckLabelRequirement = getNeckLabelRequirement(input);
+    const neckLabelImageId = input.neckLabelImageId || undefined;
+    const styleReferenceImageId = state.styleViewTask?.resultImage?.id;
+    const referenceImageId = kind === 'cad'
+      ? styleReferenceImageId
+      : item.imageId;
+    if (!referenceImageId) return null;
+    return {
+      feature: kind === 'style' ? 'sample_style_view' : 'sample_line_view',
+      category: item.image?.category || 'top',
+      referenceImageId,
+      secondaryImageId: neckLabelImageId,
+      styleProjectId: item.styleProjectId || undefined,
+      genderGroup,
+      requirements: [
+        audienceRequirement,
+        neckLabelRequirement,
+        kind === 'style'
+          ? '只生成一张彩色服装三视图款式效果图。画面包含同一款服装本体的正面、侧面、背面三视图，三列均匀排布，白色或极浅背景。采用隐形模特/空气撑衣效果：让服装轻微膨胀并呈现自然立体体积，能看出肩部、腰部、袖管、下摆和面料垂坠的空间结构，但支撑体必须完全不可见。重点表现服装本体的廓形、颜色、面料质感、图案位置、辅料、口袋、门襟、下摆、袖口和关键设计细节。不要真人模特、不要可见人体上身、不要可见假人、不要头脸、不要脖子、不要手臂、不要皮肤、不要半身照、不要生活穿搭姿势。不要生成 CAD 图，不要黑白线稿，不要在图片内写文字、标签、数字或说明。'
+          : '以已生成的彩色款式三视图作为唯一服装结构参考，生成与款式三视图严格对应的一张专业黑白 CAD 服装技术平面图。画面包含同一款服装本体的正面、侧面、背面三视图，三列均匀排布，白底黑线。正面、侧面、背面的廓形比例、领口、袖窿、腰线、裙摆/下摆弧度、开口、褶量、图案/花纹位置和关键细节必须与彩色款式三视图一致，方便逐项对比细节。必须像工厂打样用的 professional technical flat：无人体、无模特、无阴影、无颜色、无透视，线条清晰统一，准确表达结构线、省道、褶裥、拼接线、口袋位置、门襟/拉链/纽扣、下摆、袖口、腰头、明线和所有可见工艺细节。不要生成彩色效果图，不要在图片内写文字、标签、数字或说明。',
+      ].filter(Boolean).join('\n'),
+    };
+  };
+
+  const createTechPackView = async (kind: 'style' | 'cad') => {
+    if (!item) return null;
+    if (kind === 'cad' && !state.styleViewTask?.resultImage?.id) {
+      toast.warn('请先生成款式三视图，线稿三视图会参考款式三视图生成');
+      return null;
+    }
+    const creatingKey = kind === 'style' ? 'creatingStyleView' : 'creatingCadView';
+    const taskKey = kind === 'style' ? 'styleViewTask' : 'cadViewTask';
+    patchState({ [creatingKey]: true, viewError: '' } as Partial<TechPackState>);
     try {
       await ensureSampleTask();
-      const [styleRes, cadRes] = await Promise.all([
-        createTask({
-          feature: 'three_view',
-          category: item.image?.category || 'top',
-          referenceImageId: item.imageId,
-          styleProjectId: item.styleProjectId || undefined,
-          requirements: '只生成一张彩色服装三视图款式效果图。画面包含同一款服装的正面、侧面、背面三视图，三列均匀排布，白色或极浅背景。重点表现真实穿着效果、廓形、颜色、面料质感、图案位置、辅料、口袋、门襟、下摆、袖口和关键设计细节。不要生成 CAD 图，不要黑白线稿，不要在图片内写文字、标签、数字或说明。',
-        }),
-        createTask({
-          feature: 'three_view',
-          category: item.image?.category || 'top',
-          referenceImageId: item.imageId,
-          styleProjectId: item.styleProjectId || undefined,
-          requirements: '只生成一张专业黑白 CAD 服装技术平面图。画面包含同一款服装的正面、侧面、背面三视图，三列均匀排布，白底黑线。必须像工厂打样用的 professional technical flat：无人体、无阴影、无颜色、无透视，线条清晰统一，准确表达结构线、省道、褶裥、拼接线、口袋位置、门襟/拉链/纽扣、下摆、袖口、腰头、明线和所有可见工艺细节。不要生成彩色效果图，不要在图片内写文字、标签、数字或说明。',
-        }),
-      ]);
-      const styleTask = unwrapApiData<any>(styleRes);
-      const cadTask = unwrapApiData<any>(cadRes);
-      patchState({ styleViewTask: styleTask, cadViewTask: cadTask, creatingViews: false, viewError: '' });
-      await persistSnapshot({ input, styleViewTask: styleTask, cadViewTask: cadTask });
-      toast.info('三视图和 CAD 技术图任务已创建，正在分别生成...');
+      const payload = getTechPackViewPayload(kind);
+      if (!payload) {
+        patchState({ [creatingKey]: false } as Partial<TechPackState>);
+        return null;
+      }
+      const res = await createTask(payload);
+      const task = unwrapApiData<any>(res);
+      const pendingPatch = kind === 'cad' ? { pendingCadAfterStyle: false } : {};
+      patchState({ [taskKey]: task, [creatingKey]: false, viewError: '', ...pendingPatch } as Partial<TechPackState>);
+      await persistSnapshot({ input, [taskKey]: task, ...pendingPatch });
+      toast.info(`${kind === 'style' ? '款式三视图' : '线稿三视图'}任务已创建，正在生成...`);
       refreshUser().catch(() => undefined);
-      return { styleTask, cadTask };
+      return task;
+    } catch (err: any) {
+      const message = formatGenerationError(err?.message, `创建${kind === 'style' ? '款式三视图' : '线稿三视图'}任务失败`);
+      patchState({
+        [creatingKey]: false,
+        viewError: message,
+        ...(kind === 'cad' ? { pendingCadAfterStyle: false } : {}),
+      } as Partial<TechPackState>);
+      toast.error(message);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (!state.pendingCadAfterStyle || !state.styleViewTask?.resultImage?.id || cadViewRunning || cadAutoCreatingRef.current) {
+      return;
+    }
+    cadAutoCreatingRef.current = true;
+    createTechPackView('cad').finally(() => {
+      cadAutoCreatingRef.current = false;
+    });
+  }, [state.pendingCadAfterStyle, state.styleViewTask?.resultImage?.id, cadViewRunning]);
+
+  const createTechPackViews = async () => {
+    if (!item) return null;
+    patchState({
+      creatingViews: true,
+      creatingStyleView: true,
+      creatingCadView: false,
+      pendingCadAfterStyle: true,
+      cadViewTask: null,
+      viewError: '',
+    });
+    try {
+      await ensureSampleTask();
+      const stylePayload = getTechPackViewPayload('style');
+      if (!stylePayload) {
+        patchState({ creatingViews: false, creatingStyleView: false, pendingCadAfterStyle: false });
+        return null;
+      }
+      const styleRes = await createTask(stylePayload);
+      const styleTask = unwrapApiData<any>(styleRes);
+      patchState({
+        styleViewTask: styleTask,
+        cadViewTask: null,
+        creatingViews: false,
+        creatingStyleView: false,
+        creatingCadView: false,
+        pendingCadAfterStyle: true,
+        viewError: '',
+      });
+      await persistSnapshot({
+        input,
+        styleViewTask: styleTask,
+        cadViewTask: null,
+        pendingCadAfterStyle: true,
+      });
+      toast.info('款式三视图任务已创建，完成后会自动生成线稿三视图...');
+      refreshUser().catch(() => undefined);
+      return { styleTask, cadTask: null };
     } catch (err: any) {
       const message = formatGenerationError(err?.message, '创建打样图片任务失败');
-      patchState({ creatingViews: false, viewError: message });
+      patchState({
+        creatingViews: false,
+        creatingStyleView: false,
+        creatingCadView: false,
+        pendingCadAfterStyle: false,
+        viewError: message,
+      });
       toast.error(message);
       return null;
     }
@@ -473,7 +836,20 @@ export default function SamplePackPage() {
       });
       const params = unwrapApiData<any>(res);
       const nextDraft = deriveProductionSheetDraft(item, input, params);
+      const nextDetailSections = deriveDetailSections(params, input);
       setProductionSheet(nextDraft);
+      setDetailSections(nextDetailSections);
+      await persistSnapshot({
+        input: {
+          audience: input.audience,
+          sampleSize: input.sampleSize.trim(),
+          sizeRange: input.sizeRange.trim(),
+        },
+        params: attachManualDetailSections(params, nextDetailSections),
+        productionSheet: nextDraft,
+        sheetImageId: snapshot?.sheetImageId || null,
+        sheetImagePath: snapshot?.sheetImagePath || null,
+      });
       const sheetPreview = await buildTechPackSheetImage({
         imageSrc: imageUrl,
         styleLabel: getStyleLabel(item),
@@ -484,7 +860,7 @@ export default function SamplePackPage() {
         sizeRange: input.sizeRange.trim(),
         params,
       });
-      patchState({ dataLoading: false, params, sheetPreview, dataError: '' });
+      patchState({ dataLoading: false, params: attachManualDetailSections(params, nextDetailSections), sheetPreview, dataError: '' });
 
       let uploadedSheet: any = null;
       try {
@@ -505,13 +881,13 @@ export default function SamplePackPage() {
           sampleSize: input.sampleSize.trim(),
           sizeRange: input.sizeRange.trim(),
         },
-        params,
+        params: attachManualDetailSections(params, nextDetailSections),
         productionSheet: nextDraft,
         sheetImageId: uploadedSheet?.id || null,
         sheetImagePath: uploadedSheet?.filePath || null,
       });
       refreshUser().catch(() => undefined);
-      return params;
+      return attachManualDetailSections(params, nextDetailSections);
     } catch (err: any) {
       const message = err?.message || '打样资料生成失败';
       patchState({ dataLoading: false, dataError: message });
@@ -568,6 +944,14 @@ export default function SamplePackPage() {
   const handleGenerateFullTechPack = async () => {
     if (!item || !validateInput()) return;
     const currentDataDone = Boolean(state.params && state.sheetPreview);
+    const requiredPoints =
+      (!styleViewDone ? sampleStyleViewCost : 0) +
+      (!cadViewDone ? sampleLineViewCost : 0) +
+      (!currentDataDone ? sampleFactoryDataCost : 0);
+    if ((user?.pointsBalance ?? 0) < requiredPoints) {
+      toast.warn(`积分不足，生成剩余打样资料需要 ${requiredPoints} 积分，当前 ${user?.pointsBalance ?? 0}`);
+      return;
+    }
     if (!viewDone && !viewGenerating) {
       await createTechPackViews();
     }
@@ -581,6 +965,7 @@ export default function SamplePackPage() {
       toast.warn('打样资料还没有生成完整');
       return;
     }
+    const exportParams = attachManualDetailSections(state.params, detailSections);
     try {
       const latestSheetPreview = await buildTechPackSheetImage({
         imageSrc: imageUrl,
@@ -590,12 +975,12 @@ export default function SamplePackPage() {
         audience: input.audience,
         sampleSize: input.sampleSize.trim(),
         sizeRange: input.sizeRange.trim(),
-        params: state.params,
+        params: exportParams,
       });
       patchState({ sheetPreview: latestSheetPreview });
       await persistSnapshot({
         input,
-        params: state.params,
+        params: exportParams,
         productionSheet,
       });
       const cover = await buildTechPackCoverCanvas({
@@ -607,14 +992,14 @@ export default function SamplePackPage() {
         audience: input.audience,
         sampleSize: input.sampleSize,
         sizeRange: input.sizeRange,
-        params: state.params,
+        params: exportParams,
       });
       const textPages = buildTechPackTextCanvases({
         styleLabel: getStyleLabel(item),
         audience: input.audience,
         sampleSize: input.sampleSize,
         sizeRange: input.sizeRange,
-        params: state.params,
+        params: exportParams,
       });
       downloadCanvasesAsPdf(
         [
@@ -642,9 +1027,7 @@ export default function SamplePackPage() {
   if (!item) {
     return (
       <div className="mx-auto max-w-4xl p-6">
-        <button type="button" onClick={() => navigate('/selection-board')} className="btn h-10 text-sm">
-          <ChevronLeft size={16} /> 返回选款看板
-        </button>
+        <BackButton to="/selection-board" />
         <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500">
           未找到这个选款。
         </div>
@@ -656,24 +1039,38 @@ export default function SamplePackPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <button type="button" onClick={() => navigate('/selection-board')} className="btn h-10 shrink-0 text-sm">
-            <ChevronLeft size={16} /> 返回选款看板
-          </button>
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold leading-tight text-slate-950">打样包</h1>
-            <div className="truncate text-xs text-slate-500">{getStyleLabel(item)}</div>
+      <BackButton
+        to="/selection-board"
+        title="打样资料包"
+        subtitle={`${getStyleLabel(item)} · ${sampleReady ? '打样资料' : '未进入打样'}`}
+        rightSlot={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold text-slate-900 shadow-sm sm:h-10 sm:gap-2 sm:px-3"
+              style={{
+                background: 'rgba(255,255,255,0.62)',
+                backdropFilter: 'blur(12px) saturate(1.4)',
+                border: '1px solid rgba(255,255,255,0.68)',
+                boxShadow: '0 1px 4px rgba(37,99,235,0.04), inset 0 1px 0 rgba(255,255,255,0.55)',
+              }}
+              title={`可用积分 ${user?.pointsBalance ?? 0}`}
+            >
+              <Coins size={16} className="text-amber-500" />
+              <span>{user?.pointsBalance ?? 0}</span>
+              {user && user.frozenPoints > 0 && (
+                <span className="hidden text-xs font-medium text-slate-500 md:inline">冻结 {user.frozenPoints}</span>
+              )}
+            </div>
+            {canExport && (
+              <button type="button" onClick={handleDownloadPdf} className="btn btn-primary h-9 text-sm sm:h-10">
+                <Download size={16} /> 导出给工厂
+              </button>
+            )}
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {canExport && (
-            <button type="button" onClick={handleDownloadPdf} className="btn btn-primary h-10 text-sm">
-              <Download size={16} /> 导出 PDF
-            </button>
-          )}
-        </div>
-      </div>
+        }
+      />
+
+      <StyleFlowProgress current="sample" compact />
 
       <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
         <aside className="space-y-4">
@@ -688,11 +1085,11 @@ export default function SamplePackPage() {
             <div className="space-y-2 p-4">
               <div className="text-lg font-semibold text-slate-950">{getStyleLabel(item)}</div>
               <div className="text-sm text-slate-500">款号 {item.note?.trim() || '待填写'}</div>
-              <div className="text-sm text-slate-500">状态 {sampleReady ? '打样中' : '未进入打样'}</div>
+              <div className="text-sm text-slate-500">当前阶段：{sampleReady ? '打样资料' : '未进入打样'}</div>
               {!sampleReady && (
                 <button type="button" onClick={handleJoinSample} disabled={joiningSample} className="btn btn-primary h-10 w-full text-sm">
                   {joiningSample ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                  加入打样并制作打样包
+                  进入打样并制作资料
                 </button>
               )}
             </div>
@@ -711,7 +1108,7 @@ export default function SamplePackPage() {
                     <button
                       key={option}
                       type="button"
-                      onClick={() => setInput((prev) => ({ ...prev, audience: option }))}
+                      onClick={() => updateInput({ ...input, audience: option })}
                       className={`rounded-lg border px-2 py-1.5 text-sm transition-colors ${
                         input.audience === option
                           ? 'border-blue-500 bg-blue-50 text-blue-700'
@@ -725,21 +1122,108 @@ export default function SamplePackPage() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">样衣尺码 *</label>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {sampleSizePresets.map((option) => (
+                    <button
+                      key={option.key}
+                      type="button"
+                      onClick={() => selectSampleSizePreset(option)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        input.sampleSizePresetKey === option.key
+                          ? 'border-blue-500 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:bg-blue-50/60'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
                 <input
                   className="input text-sm"
                   value={input.sampleSize}
-                  onChange={(event) => setInput((prev) => ({ ...prev, sampleSize: event.target.value }))}
+                  onChange={(event) => updateInput({
+                    ...input,
+                    sampleSize: event.target.value,
+                    sampleSizePresetKey: '',
+                  })}
                   placeholder="如 M、L、110、120"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">目标尺码段/身高段</label>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {sizeRangePresets.map((option) => (
+                    <button
+                      key={option.key}
+                      type="button"
+                      onClick={() => selectSizeRangePreset(option)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        input.sizeRangePresetKey === option.key
+                          ? 'border-blue-500 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:bg-blue-50/60'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
                 <input
                   className="input text-sm"
                   value={input.sizeRange}
-                  onChange={(event) => setInput((prev) => ({ ...prev, sizeRange: event.target.value }))}
+                  onChange={(event) => updateInput({
+                    ...input,
+                    sizeRange: event.target.value,
+                    sizeRangePresetKey: '',
+                  })}
                   placeholder="如 S-XL、90-160"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">领标（可选）</label>
+                {neckLabelImageUrl ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-2">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewImage({ src: neckLabelImageUrl, alt: '领标' })}
+                        className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-white bg-white"
+                        title="查看领标"
+                      >
+                        <img src={neckLabelImageUrl} alt="领标" className="h-full w-full object-contain" />
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-slate-700">
+                          {input.neckLabelOriginalName || '已上传领标'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500">生成时会放在后领/内领标位置</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={removeNeckLabel}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-rose-500"
+                        title="移除领标"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-sm font-medium text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+                    {neckLabelUploading ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+                    上传领标
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={neckLabelUploading}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        handleNeckLabelUpload(file);
+                      }}
+                    />
+                  </label>
+                )}
               </div>
               <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
                 AI 先生成初稿，最终尺寸、工艺和物料需要人工确认后再给工厂。
@@ -751,7 +1235,7 @@ export default function SamplePackPage() {
                 className="btn btn-primary h-10 w-full text-sm"
               >
                 {techPackBusy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                {canExport ? '完整资料已生成' : techPackBusy ? '完整资料生成中...' : '生成完整资料'}
+                {canExport ? '打样资料已完成' : techPackBusy ? '打样资料生成中...' : '生成打样资料包'}
               </button>
             </div>
           </div>
@@ -763,7 +1247,7 @@ export default function SamplePackPage() {
             <div className="grid gap-3 md:grid-cols-3">
               <ProgressCard
                 title="款式三视图"
-                loading={state.creatingViews || styleViewRunning}
+                loading={styleViewRunning}
                 done={Boolean(styleViewDone)}
                 failed={state.styleViewTask?.status === 'failed'}
                 error={
@@ -771,19 +1255,19 @@ export default function SamplePackPage() {
                     ? formatGenerationError(state.styleViewTask?.errorMessage || state.viewError, '款式三视图生成失败')
                     : ''
                 }
-                onRetry={createTechPackViews}
+                onRetry={() => createTechPackView('style')}
               />
               <ProgressCard
-                title="线稿三视图图"
-                loading={state.creatingViews || cadViewRunning}
+                title="线稿三视图"
+                loading={cadViewRunning || state.pendingCadAfterStyle}
                 done={Boolean(cadViewDone)}
                 failed={state.cadViewTask?.status === 'failed'}
                 error={
                   state.cadViewTask?.status === 'failed'
-                    ? formatGenerationError(state.cadViewTask?.errorMessage || state.viewError, 'CAD 技术图生成失败')
+                    ? formatGenerationError(state.cadViewTask?.errorMessage || state.viewError, '线稿三视图生成失败')
                     : ''
                 }
-                onRetry={createTechPackViews}
+                onRetry={() => createTechPackView('cad')}
               />
               <ProgressCard
                 title="工艺单 / 资料"
@@ -794,73 +1278,33 @@ export default function SamplePackPage() {
                 onRetry={createTechPackData}
               />
             </div>
-            {viewDone && (
-              <div className="mt-3 flex justify-end">
-                <button
-                  type="button"
-                  onClick={createTechPackViews}
-                  disabled={viewGenerating}
-                  className="btn h-9 text-sm"
-                >
-                  {viewGenerating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-                  重新生成款式/CAD参考图
-                </button>
-              </div>
-            )}
           </section>
 
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,0.86fr)_minmax(560px,1.14fr)] xl:items-start">
-            <div className="space-y-4">
-              {(styleViewImageUrl || cadViewImageUrl) && (
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-1">
-                  {styleViewImageUrl && (
-                    <PreviewCard
-                      title="款式三视图"
-                      src={styleViewImageUrl}
-                      alt="款式三视图"
-                      onPreview={() => setPreviewImage({ src: styleViewImageUrl, alt: '款式三视图' })}
-                    />
-                  )}
-                  {cadViewImageUrl && (
-                    <PreviewCard
-                      title="线稿三视图"
-                      src={cadViewImageUrl}
-                      alt="线稿三视图"
-                      onPreview={() => setPreviewImage({ src: cadViewImageUrl, alt: '线稿三视图' })}
-                    />
-                  )}
-                </div>
-              )}
+          <div className="space-y-4">
+            {styleViewImageUrl && (
+              <PreviewCard
+                title="款式三视图"
+                src={styleViewImageUrl}
+                alt="款式三视图"
+                onPreview={() => setPreviewImage({ src: styleViewImageUrl, alt: '款式三视图' })}
+              />
+            )}
 
-              {state.params && (
-                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                  <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3 text-base font-semibold text-slate-950">
-                    <FileText size={17} className="text-blue-600" />
-                    详细资料
-                  </div>
-                  <div className="max-h-[520px] overflow-auto p-4">
-                    <div className="grid gap-3">
-                      {getTechPackTextSections(state.params, {
-                        sampleSize: input.sampleSize,
-                        sizeRange: input.sizeRange,
-                      }).map(([title, body]) => (
-                        <div key={title} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                          <div className="mb-1 text-sm font-semibold text-slate-800">{title}</div>
-                          <div className="whitespace-pre-line text-sm leading-relaxed text-slate-600">{body}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </section>
-              )}
-            </div>
+            {cadViewImageUrl && (
+              <PreviewCard
+                title="线稿三视图"
+                src={cadViewImageUrl}
+                alt="线稿三视图"
+                onPreview={() => setPreviewImage({ src: cadViewImageUrl, alt: '线稿三视图' })}
+              />
+            )}
 
             {state.params ? (
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white xl:sticky xl:top-4">
+              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
                 <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
                   <div>
                     <div className="text-base font-semibold text-slate-950">生产工艺单表格</div>
-                    <div className="mt-1 text-xs text-slate-500">表格内容可以直接编辑，导出 PDF 会使用这里的最新内容。</div>
+                    <div className="mt-1 text-xs text-slate-500">表格内容可以直接编辑，导出给工厂会使用这里的最新内容。</div>
                     <div className="mt-1 text-xs text-amber-600">AI 初稿，仅供打样沟通，最终纸样、尺寸和工艺需由版师/工厂确认。</div>
                   </div>
                   <button
@@ -873,7 +1317,7 @@ export default function SamplePackPage() {
                     保存表格
                   </button>
                 </div>
-                <div className="max-h-[min(78vh,900px)] overflow-auto bg-slate-100/70 p-3">
+                <div className="overflow-auto bg-slate-100/70 p-4">
                   <ProductionSheetTable
                     imageUrl={imageUrl}
                     params={state.params}
@@ -884,7 +1328,50 @@ export default function SamplePackPage() {
               </section>
             ) : (
               <section className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                生成完整资料后，生产工艺单会在这里以固定纸张面板显示。
+                生成打样资料包后，生产工艺单会在这里以固定纸张面板显示。
+              </section>
+            )}
+
+            {state.params && (
+              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2 text-base font-semibold text-slate-950">
+                    <FileText size={17} className="shrink-0 text-blue-600" />
+                    <span>详细资料</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={saveDetailSections}
+                    disabled={savingDetailSections}
+                    className="btn btn-secondary h-9 shrink-0 text-xs"
+                  >
+                    {savingDetailSections ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
+                    保存详细资料
+                  </button>
+                </div>
+                <div className="p-4">
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    {detailSections.map((section, index) => (
+                      <div key={`${section.title}-${index}`} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                        <input
+                          className="mb-2 h-8 w-full rounded-lg border border-transparent bg-white/60 px-2 text-sm font-semibold text-slate-800 outline-none transition focus:border-blue-200 focus:bg-white"
+                          value={section.title}
+                          onChange={(event) => updateDetailSection(index, { title: event.target.value })}
+                        />
+                        <textarea
+                          className="min-h-[180px] w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm leading-relaxed text-slate-700 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+                          value={section.body}
+                          onChange={(event) => updateDetailSection(index, { body: event.target.value })}
+                        />
+                      </div>
+                    ))}
+                    {detailSections.length === 0 && (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-400">
+                        暂无详细资料，请先生成打样资料初稿。
+                      </div>
+                    )}
+                  </div>
+                </div>
               </section>
             )}
           </div>
@@ -941,6 +1428,13 @@ function ProgressCard({
           </button>
         </div>
       )}
+      {!loading && done && (
+        <div className="mt-2 flex justify-end">
+          <button type="button" onClick={onRetry} className="text-xs font-medium text-blue-600 hover:underline">
+            重新生成
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -962,7 +1456,7 @@ function PreviewCard({
       <button
         type="button"
         onClick={onPreview}
-        className="group relative flex aspect-video w-full items-center justify-center bg-slate-50"
+        className="group relative flex aspect-video max-h-[720px] w-full items-center justify-center bg-slate-50"
         title="点击放大查看"
       >
         <img src={src} alt={alt} className="h-full w-full object-contain" />
@@ -987,7 +1481,7 @@ function ProductionSheetTable({
 }) {
   const sizeSpec = getSizeSpec(params) || {};
   const sizeTable = draft.sizeTable || normalizeSizeTable(params);
-  const sizeRange = sizeTable.sizes?.length ? sizeTable.sizes : ['XS', 'S', 'M', 'L', 'XL'];
+  const sizeRange = limitSizeColumns(sizeTable.sizes?.length ? sizeTable.sizes : ['XS', 'S', 'M', 'L', 'XL']);
 
   const updateSizeTable = (next: Partial<SizeTableDraft>) => {
     onChange({ sizeTable: { ...sizeTable, ...next } });
@@ -1085,13 +1579,13 @@ function ProductionSheetTable({
 
             <SheetBlockTitle>款式说明</SheetBlockTitle>
             <textarea
-              className="min-h-[150px] w-full resize-y border-x border-b border-slate-300 bg-white px-3 py-2 text-sm leading-relaxed outline-none focus:bg-blue-50/30"
+              className="min-h-[220px] w-full resize-y border-x border-b border-slate-300 bg-white px-3 py-2 text-sm leading-relaxed outline-none focus:bg-blue-50/30"
               value={draft.designDescription}
               onChange={(event) => onChange({ designDescription: event.target.value })}
             />
 
             <SheetBlockTitle>款式图</SheetBlockTitle>
-            <div className="flex h-[720px] items-center justify-center border-x border-b border-slate-300 bg-slate-50">
+            <div className="flex h-[620px] items-center justify-center border-x border-b border-slate-300 bg-slate-50">
               {imageUrl ? (
                 <img src={imageUrl} alt="款式图" className="max-h-full max-w-full object-contain" />
               ) : (

@@ -1,6 +1,7 @@
 import { Images, Star, Trash2 } from 'lucide-react';
 import type { StyleProject } from '@fashionai/shared';
 import type { ProjectMeta } from './types';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 interface ProjectCardProps {
   project: StyleProject;
@@ -57,12 +58,14 @@ export default function ProjectCard({
         <div className="aspect-[3/4] bg-slate-50">
           {cover ? (
             <img
-              src={`/uploads/${cover.filePath}`}
+              src={imageAssetUrl(cover, 'thumb')}
               alt={project.name}
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              loading="lazy"
+              decoding="async"
             />
           ) : (
-            <img src="/empty-image.svg" alt="暂无图片" className="h-full w-full object-cover" />
+            <img src="/empty-image.svg" alt="暂无图片" className="h-full w-full object-cover" loading="lazy" decoding="async" />
           )}
         </div>
         <div className="space-y-3 p-4">
@@ -89,9 +92,11 @@ export default function ProjectCard({
               {previewImages.slice(0, 4).map((image) => (
                 <img
                   key={image.id}
-                  src={`/uploads/${image.filePath}`}
+                  src={imageAssetUrl(image, 'thumb')}
                   alt=""
                   className="h-8 w-8 rounded-xl border-2 border-white object-cover"
+                  loading="lazy"
+                  decoding="async"
                 />
               ))}
             </div>
@@ -118,7 +123,7 @@ export default function ProjectCard({
           disabled={isActive}
         >
           <Star size={13} className={isActive ? 'fill-blue-600 text-blue-600' : ''} />
-          {isActive ? '当前项目' : '设为当前项目'}
+          {isActive ? '当前在做' : '继续做这款'}
         </button>
       </div>
     </div>

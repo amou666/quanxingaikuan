@@ -1,9 +1,16 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Put, Query, UseGuards } from '@nestjs/common';
+import { IsString, MinLength } from 'class-validator';
 import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/auth-user';
 import { Throttle } from '@nestjs/throttler';
+
+class SetProviderKeyDto {
+  @IsString()
+  @MinLength(8)
+  apiKey!: string;
+}
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
@@ -27,5 +34,24 @@ export class UsersController {
     @Query('pageSize') pageSize: number = 20,
   ) {
     return this.usersService.getPointsLog(user.id, page, pageSize);
+  }
+
+  @Get('me/provider-keys')
+  getProviderKeys(@CurrentUser() user: AuthenticatedUser) {
+    return this.usersService.getProviderKeys(user.id);
+  }
+
+  @Put('me/provider-keys/:provider')
+  setProviderKey(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('provider') provider: string,
+    @Body() dto: SetProviderKeyDto,
+  ) {
+    return this.usersService.setProviderKey(user.id, provider, dto.apiKey);
+  }
+
+  @Delete('me/provider-keys/:provider')
+  deleteProviderKey(@CurrentUser() user: AuthenticatedUser, @Param('provider') provider: string) {
+    return this.usersService.deleteProviderKey(user.id, provider);
   }
 }

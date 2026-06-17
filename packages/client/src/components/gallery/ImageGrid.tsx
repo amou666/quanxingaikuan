@@ -1,6 +1,7 @@
 import { ImageIcon } from 'lucide-react';
 import type { ImageAsset } from '@fashionai/shared';
 import { IMAGE_ROLE_LABELS } from '@fashionai/shared/src/constants';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 interface ImageGridProps {
   images: ImageAsset[];
@@ -87,9 +88,11 @@ function ImageCells({
           className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-slate-100 bg-slate-50 transition-all hover:border-blue-300 hover:shadow-md"
         >
           <img
-            src={`/uploads/${image.filePath}`}
+            src={imageAssetUrl(image, 'thumb')}
             alt={image.originalName || 'image'}
             className="h-full w-full object-cover transition-transform group-hover:scale-105"
+            loading="lazy"
+            decoding="async"
           />
           {image.role && (
             <div className="absolute right-1.5 top-1.5 rounded-md bg-blue-600/85 px-1.5 py-0.5 text-[10px] text-white backdrop-blur-sm">

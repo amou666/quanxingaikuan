@@ -24,19 +24,19 @@ export default function AppLayout({
 
   const navItems = [
     {
-      label: '首页',
+      label: '开始做款',
       path: '/',
       icon: Home,
       active: () => location.pathname === '/',
     },
     {
-      label: '我的项目',
+      label: '我的款',
       path: '/gallery',
       icon: Images,
       active: () => location.pathname.startsWith('/gallery'),
     },
     {
-      label: '选款看板',
+      label: '选款打样',
       path: '/selection-board',
       icon: ClipboardList,
       active: () => location.pathname.startsWith('/selection-board'),
@@ -75,9 +75,9 @@ export default function AppLayout({
               <Home size={20} />
             </button>
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-950">AI改款平台</div>
+              <div className="text-sm font-semibold text-slate-950">AI做款工作台</div>
               <div className="hidden text-xs text-slate-500 sm:block">
-                上传参考图，快速生成可选款式
+                放母款，出方案，挑款打样
               </div>
             </div>
           </div>
@@ -176,6 +176,7 @@ export default function AppLayout({
 
       {/* Main Content */}
       <main
+        data-app-scroll-root
         className={`min-h-0 flex-1 overflow-y-auto px-4 lg:px-8 ${
           hideNavigation ? 'py-4 lg:py-5' : 'pb-28 pt-5 lg:py-7'
         }`}

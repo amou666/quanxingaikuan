@@ -7,6 +7,7 @@ import {
 import type { CreateGenerationTaskPayload } from '../api/client';
 import { useToast } from '../components/common/ToastProvider';
 import { usePolling } from './usePolling';
+import { isFailureTaskStatus, isSuccessTaskStatus, normalizeTaskStatus } from '../utils/taskStatus';
 
 export type GenerationSubmitStatus =
   | 'idle'
@@ -86,7 +87,7 @@ export function useGenerationSubmit(
         if (!data) return null;
         const normalized: GenerationTaskLike = {
           id: data.id,
-          status: data.status,
+          status: normalizeTaskStatus(data.status),
           resultImageId: data.resultImageId ?? null,
           errorMessage: data.errorMessage ?? null,
           pointsCost: data.pointsCost,
@@ -127,9 +128,9 @@ export function useGenerationSubmit(
     if (myToken !== pollTokenRef.current) return;
     if (statusRef.current !== 'polling') return;
     if (!t) return;
-    if (t.status === 'succeeded' || t.status === 'completed' || t.status === 'success') {
+    if (isSuccessTaskStatus(t.status)) {
       safeSetStatus('succeeded');
-    } else if (t.status === 'failed' || t.status === 'error') {
+    } else if (isFailureTaskStatus(t.status)) {
       safeSetStatus('failed');
       setError(t.errorMessage || 'unknown');
     }

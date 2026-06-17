@@ -23,6 +23,7 @@ import { UPLOAD_ROOT } from './common/upload-path';
         setHeaders: (res) => {
           res.setHeader('X-Content-Type-Options', 'nosniff');
           res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         },
       },
     }),

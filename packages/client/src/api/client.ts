@@ -1,10 +1,28 @@
 import axios from 'axios';
 import type { GenerationRequestOptions } from '../features/generation/types';
 
+const API_UNAVAILABLE_MESSAGE = '后端服务未启动，请先运行 npm run dev:all';
+
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 30000,
 });
+
+function isBackendUnavailable(error: any) {
+  const message = String(error?.message || '').toLowerCase();
+  const responseText = typeof error?.response?.data === 'string'
+    ? error.response.data.toLowerCase()
+    : '';
+  return (
+    !error?.response ||
+    error?.code === 'ERR_NETWORK' ||
+    message.includes('network error') ||
+    message.includes('failed to fetch') ||
+    message.includes('econnrefused') ||
+    responseText.includes('econnrefused') ||
+    responseText.includes('http-proxy error')
+  );
+}
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('fashion_token');
@@ -17,6 +35,13 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response.data,
   (error) => {
+    if (isBackendUnavailable(error)) {
+      return Promise.reject({
+        code: 'API_UNAVAILABLE',
+        message: API_UNAVAILABLE_MESSAGE,
+        originalError: error,
+      });
+    }
     if (error.response?.status === 401) {
       // 401 = token 失效或缺失。统一行为：
       // 1) 清掉本地 token / user id
@@ -57,8 +82,15 @@ export function unwrapApiData<T = unknown>(res: unknown): T {
 }
 
 // Auth
-export const login = (phone: string, code: string) =>
-  api.post('/auth/login', { phone, code });
+export const login = (account: string, password: string) =>
+  api.post('/auth/login', { account, password });
+export const register = (account: string, password: string, nickname?: string) =>
+  api.post('/auth/register', { account, password, nickname });
+export const getMyProviderKeys = () => api.get('/users/me/provider-keys');
+export const setMyProviderKey = (provider: string, apiKey: string) =>
+  api.put(`/users/me/provider-keys/${provider}`, { apiKey });
+export const deleteMyProviderKey = (provider: string) =>
+  api.delete(`/users/me/provider-keys/${provider}`);
 
 // Users
 export const getMe = () => api.get('/users/me');
@@ -94,14 +126,22 @@ export const listImages = (params?: {
 }) =>
   api.get('/images', { params });
 export const getImage = (id: string) => api.get(`/images/${id}`);
+export const copyImageToProject = (id: string, styleProjectId: string) =>
+  api.post(`/images/${id}/copy`, { styleProjectId });
 export const moveImage = (id: string, styleProjectId: string) =>
   api.patch(`/images/${id}`, { styleProjectId });
+export const replaceImageFile = (id: string, sourceImageId: string) =>
+  api.post(`/images/${id}/replace-file`, { sourceImageId });
 export const deleteImage = (id: string) => api.delete(`/images/${id}`);
 export const listStyleProjects = (params?: { page?: number; pageSize?: number; q?: string; since?: string }) =>
   api.get('/style-projects', { params });
 export const createStyleProject = (name: string) =>
   api.post('/style-projects', { name });
 export const getStyleProject = (id: string) => api.get(`/style-projects/${id}`);
+export const listStyleProjectImages = (
+  id: string,
+  params?: { role?: string; page?: number; pageSize?: number },
+) => api.get(`/style-projects/${id}/images`, { params });
 export const updateStyleProject = (id: string, data: {
   name?: string;
   styleNo?: string;

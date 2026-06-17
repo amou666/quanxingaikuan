@@ -1,5 +1,6 @@
 import { Check, FolderOpen, Loader2, X } from 'lucide-react';
 import type { StyleProject } from '@fashionai/shared';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 interface ProjectPickerDialogProps {
   open: boolean;
@@ -70,15 +71,19 @@ export default function ProjectPickerDialog({
                     <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-slate-100">
                       {project.coverImage ? (
                         <img
-                          src={`/uploads/${project.coverImage.filePath}`}
+                          src={imageAssetUrl(project.coverImage, 'thumb')}
                           alt={project.name}
                           className="h-full w-full object-cover"
+                          loading="lazy"
+                          decoding="async"
                         />
                       ) : (
                         <img
                           src="/empty-image.svg"
                           alt="暂无图片"
                           className="h-full w-full object-cover"
+                          loading="lazy"
+                          decoding="async"
                         />
                       )}
                     </div>

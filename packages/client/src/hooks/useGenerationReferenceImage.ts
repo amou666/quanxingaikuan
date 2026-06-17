@@ -7,6 +7,7 @@ import {
 } from '../api/client';
 import { useToast } from '../components/common/ToastProvider';
 import type { AnalysisResult, ImageAsset } from '@fashionai/shared';
+import { isReferenceSelectableRole } from '@fashionai/shared/src/constants';
 
 export type ReferenceAnalysisStatus = 'idle' | 'analyzing' | 'ready' | 'failed';
 
@@ -23,6 +24,8 @@ export interface UseGenerationReferenceImageOptions {
   activeStyleId?: string | null;
   /** 预选图 ID（来自首页 / ActiveStyleContext）。 */
   preselectImageId?: string | null;
+  /** 预选图对象（刚提取/上传后跳转时可直接使用，避免再按 ID 拉取一次失败）。 */
+  preselectImage?: ImageAsset | null;
   /**
    * 是否允许二次参考图（融合 / 图案吸附等场景需要）。
    * 关闭后 upload() 不接受 isSecondary=true 的调用。
@@ -65,7 +68,7 @@ export interface UseGenerationReferenceImageReturn {
   secUploading: boolean;
   setSecondaryImage: (image: ImageAsset | null) => void;
   setSecPreview: (preview: string | null) => void;
-  uploadSecondary: (file: File) => Promise<void>;
+  uploadSecondary: (file: File, options?: { role?: string }) => Promise<ImageAsset | null>;
   clearSecondary: () => void;
 
   // ---- 状态机重置 ----
@@ -89,6 +92,7 @@ export function useGenerationReferenceImage(
   const {
     activeStyleId,
     preselectImageId,
+    preselectImage,
     enableSecondary = true,
     secondaryProjectId,
   } = options;
@@ -117,6 +121,13 @@ export function useGenerationReferenceImage(
   const [preselectLoading, setPreselectLoading] = useState(false);
   const [preselectFailed, setPreselectFailed] = useState(false);
   const [preselectNonce, setPreselectNonce] = useState(0); // 点重试时 bump，强制 effect 再跑
+
+  const canUsePreselectedImage = useCallback((image: ImageAsset | null | undefined) => {
+    if (!image?.id) return false;
+    if (!isReferenceSelectableRole(image.role)) return false;
+    if (activeStyleId && image.styleProjectId && image.styleProjectId !== activeStyleId) return false;
+    return true;
+  }, [activeStyleId]);
 
   // ---- 次图 state ----
   const [secondaryImage, setSecondaryImage] = useState<ImageAsset | null>(null);
@@ -185,19 +196,19 @@ export function useGenerationReferenceImage(
 
   // ---- 上传次图 ----
   const uploadSecondary = useCallback(
-    async (file: File) => {
+    async (file: File, uploadOptions: { role?: string } = {}) => {
       if (!enableSecondary) {
         toast.warn('当前功能不支持二次参考图');
-        return;
+        return null;
       }
-      if (secUploading) return;
+      if (secUploading) return null;
       setSecUploading(true);
       const localPreview = URL.createObjectURL(file);
       setSecPreview(localPreview);
       try {
         const res = await uploadImage(file, {
           styleProjectId: secondaryProjectId || activeStyleId || referenceImageProjectIdRef.current || undefined,
-          role: 'secondary_reference',
+          role: uploadOptions.role || 'secondary_reference',
           createProject: !activeStyleId && !referenceImageProjectIdRef.current,
         });
         const img = unwrapApiData<ImageAsset>(res);
@@ -205,6 +216,7 @@ export function useGenerationReferenceImage(
         if (img?.filePath) {
           setSecPreview(`/uploads/${img.filePath}`);
         }
+        return img ?? null;
       } catch (err: any) {
         setSecPreview(null);
         toast.error(`次图上传失败：${err?.message || '请稍后重试'}`);
@@ -217,6 +229,7 @@ export function useGenerationReferenceImage(
           /* noop */
         }
       }
+      return null;
     },
     [activeStyleId, enableSecondary, secUploading, secondaryProjectId, toast],
   );
@@ -308,6 +321,25 @@ export function useGenerationReferenceImage(
     if (!preselectImageId) return;
     // 已成功加载过这个 ID → 不重复发请求
     if (preselectHandledRef.current === preselectImageId) return;
+    // 刚上传 / 提取后跳转过来的图片对象，优先直接恢复，避免页面间按 ID 再拉取时遇到同步竞态。
+    if (preselectImage?.id === preselectImageId) {
+      if (!canUsePreselectedImage(preselectImage)) {
+        setPreselectLoading(false);
+        setPreselectFailed(true);
+        toast.warn('预选参考图不可用于当前项目，请重新选择');
+        return;
+      }
+      preselectHandledRef.current = preselectImageId;
+      setReferenceImage(preselectImage);
+      const cached = parseCachedAnalysis(preselectImage.analysisResult);
+      setAnalysis(cached);
+      setAnalysisStatus(cached ? 'ready' : 'idle');
+      setAnalysisError('');
+      setPreview(`/uploads/${preselectImage.filePath}`);
+      setPreselectLoading(false);
+      setPreselectFailed(false);
+      return;
+    }
     // 当前 referenceImage 已经是这个 ID（父组件可能从 cache 恢复了）→ 仅打标
     // 读 ref 而非闭包里的 referenceImage，避免 effect 依赖 referenceImage
     if (referenceImageIdRef.current === preselectImageId) {
@@ -334,6 +366,12 @@ export function useGenerationReferenceImage(
         window.clearTimeout(timeoutId);
         const img = unwrapApiData<ImageAsset | null>(res);
         if (img && img.id) {
+          if (!canUsePreselectedImage(img)) {
+            setPreselectLoading(false);
+            setPreselectFailed(true);
+            toast.warn('预选参考图不可用于当前项目，请重新选择');
+            return;
+          }
           // 关键：只有真正成功后才打标 + 写入 referenceImage
           preselectHandledRef.current = preselectImageId;
           setReferenceImage(img);
@@ -361,7 +399,7 @@ export function useGenerationReferenceImage(
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [preselectImageId, preselectNonce, toast]);
+  }, [canUsePreselectedImage, preselectImage, preselectImageId, preselectNonce, toast]);
 
   // 父组件 / 用户点"重试"时调用
   const retryPreselect = useCallback(() => {

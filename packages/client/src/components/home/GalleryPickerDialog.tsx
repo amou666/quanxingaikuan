@@ -1,11 +1,14 @@
 import { ImageIcon, Loader2, X } from 'lucide-react';
 import type { ImageAsset } from '@fashionai/shared';
 import { IMAGE_ROLE_LABELS } from '@fashionai/shared/src/constants';
+import Pagination from '../common/Pagination';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 export const GALLERY_FILTERS = [
   { key: 'all', label: '全部可参考' },
   { key: 'reference', label: '参考图' },
   { key: 'selected_style', label: '提取单款' },
+  { key: 'model_reference', label: '模特' },
 ] as const;
 
 export type GalleryFilterKey = (typeof GALLERY_FILTERS)[number]['key'];
@@ -80,8 +83,9 @@ export default function GalleryPickerDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
           {loading ? (
-            <div className="flex items-center justify-center py-16">
+            <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-500">
               <Loader2 size={28} className="animate-spin text-blue-400" />
+              <p className="text-sm">正在加载可用参考图...</p>
             </div>
           ) : images.length === 0 ? (
             <div className="py-16 text-center">
@@ -92,11 +96,14 @@ export default function GalleryPickerDialog({
                   ? '参考图'
                   : filter === 'selected_style'
                     ? '提取单款图'
-                    : '图片'}
+                    : filter === 'model_reference'
+                      ? '模特图'
+                      : '图片'}
               </p>
+              <p className="mt-2 text-xs text-slate-400">可以先回到开始做款页面上传一张母款图。</p>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {images.map((image) => {
                 const projectName = image.styleProject?.name || null;
                 return (
@@ -107,9 +114,11 @@ export default function GalleryPickerDialog({
                     className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-white/70 bg-slate-50/60 transition-all hover:border-blue-300 hover:shadow-md hover:shadow-blue-500/10 backdrop-blur-sm"
                   >
                     <img
-                      src={`/uploads/${image.filePath}`}
+                      src={imageAssetUrl(image, 'thumb')}
                       alt={image.originalName || 'image'}
                       className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                      loading="lazy"
+                      decoding="async"
                     />
                     {projectName && (
                       <div className="absolute left-1.5 top-1.5 rounded-md bg-slate-900/70 px-2 py-0.5 text-[10px] text-white/90 backdrop-blur-sm">
@@ -121,8 +130,8 @@ export default function GalleryPickerDialog({
                         {IMAGE_ROLE_LABELS[image.role] || image.role}
                       </div>
                     )}
-                    <div className="absolute inset-0 flex items-center justify-center bg-blue-600/0 transition-colors group-hover:bg-blue-600/10">
-                      <div className="rounded-xl bg-blue-600 px-2 py-1 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                    <div className="absolute inset-x-2 bottom-2 flex justify-center">
+                      <div className="rounded-xl bg-blue-600/95 px-2.5 py-1 text-xs font-medium text-white shadow-sm backdrop-blur transition-colors group-hover:bg-blue-700">
                         选择
                       </div>
                     </div>
@@ -132,29 +141,15 @@ export default function GalleryPickerDialog({
             </div>
           )}
           {!loading && total > pageSize && (
-            <div className="mt-5 flex items-center justify-between gap-3 border-t border-slate-100 pt-4 text-sm text-slate-500">
-              <span>
-                第 {page} / {totalPages} 页，共 {total} 张
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => onPageChange(Math.max(1, page - 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 transition-colors hover:border-blue-200 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  上一页
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 transition-colors hover:border-blue-200 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  下一页
-                </button>
-              </div>
-            </div>
+            <Pagination
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              pageSize={pageSize}
+              onPageChange={onPageChange}
+              totalLabel="张"
+              compact
+            />
           )}
         </div>
       </div>

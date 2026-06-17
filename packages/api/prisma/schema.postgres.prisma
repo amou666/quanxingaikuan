@@ -1,0 +1,285 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Keep this schema in sync with schema.prisma. It is used for server deployments
+// where DATABASE_URL points to PostgreSQL, while local quick testing can keep
+// using the default SQLite schema.
+
+model User {
+  id            Int      @id @default(autoincrement())
+  phone         String?  @unique
+  username      String?  @unique
+  passwordHash  String?
+  role          String   @default("user")
+  nickname      String?
+  status        String   @default("active")
+  pointsBalance Int      @default(30)
+  frozenPoints  Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tasks         GenerationTask[]
+  images        Image[]
+  styleProjects StyleProject[]
+  transactions  PointsTransaction[]
+  selectionItems SelectionItem[]
+  competitorAnalyses CompetitorAnalysis[]
+  sampleTasks   SampleTask[]
+  providerCredentials UserProviderCredential[]
+
+  @@index([phone])
+  @@index([username])
+  @@index([role])
+}
+
+model UserProviderCredential {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  provider      String
+  apiKeyCipher  String
+  apiKeyPreview String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([provider])
+}
+
+model StyleProject {
+  id           String   @id @default(cuid())
+  userId       Int
+  name         String
+  folderPath   String?
+  coverImageId String?
+  rootImageId  String?
+  category     String?
+  material     String?
+  styleNo      String?
+  season       String?
+  workflowStatus String?
+  tags         String?
+  activeReferenceImageId String?
+  workbenchState         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user       User             @relation(fields: [userId], references: [id])
+  images     Image[]
+  tasks      GenerationTask[]
+  selectionItems SelectionItem[]
+  sampleTasks SampleTask[]
+  coverImage Image?           @relation("ProjectCoverImage", fields: [coverImageId], references: [id], onDelete: SetNull)
+  rootImage  Image?           @relation("ProjectRootImage", fields: [rootImageId], references: [id], onDelete: SetNull)
+
+  @@index([userId, updatedAt])
+}
+
+model PointsTransaction {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  action        String
+  amount        Int
+  balanceAfter  Int
+  description   String
+  relatedTaskId String?
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([action])
+  @@unique([relatedTaskId, action])
+}
+
+model GenerationTask {
+  id               String   @id @default(cuid())
+  userId           Int
+  feature          String
+  category         String
+  material         String?
+  salesGoal        String?
+  requirements     String?
+  generationOptions String?
+  status           String   @default("queued")
+  pointsCost       Int
+  referenceImageId String
+  secondaryImageId String?
+  styleProjectId   String?
+  analysisResult   String?
+  generatedPrompt  String?
+  resultImageId    String?
+  modelUsed        String?
+  providerUsed     String?
+  externalJobId    String?
+  lockedAt         DateTime?
+  errorMessage     String?
+  generatedVariants String?
+  genderGroup      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user           User          @relation(fields: [userId], references: [id])
+  styleProject   StyleProject? @relation(fields: [styleProjectId], references: [id])
+  referenceImage Image         @relation("ReferenceImage", fields: [referenceImageId], references: [id])
+  secondaryImage Image?        @relation("SecondaryImage", fields: [secondaryImageId], references: [id])
+  resultImage    Image?        @relation("ResultImage", fields: [resultImageId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([styleProjectId])
+  @@index([status])
+  @@index([feature])
+}
+
+model Image {
+  id             String   @id @default(cuid())
+  userId         Int
+  type           String
+  originalName   String?
+  filePath       String
+  thumbPath      String?
+  previewPath    String?
+  width          Int?
+  height         Int?
+  category       String?
+  analysisResult String?
+  sourceTaskId   String?
+  styleProjectId String?
+  role           String?
+  mimeType       String?
+  createdAt      DateTime @default(now())
+
+  user             User              @relation(fields: [userId], references: [id])
+  styleProject     StyleProject?     @relation(fields: [styleProjectId], references: [id])
+  referenceTasks   GenerationTask[]  @relation("ReferenceImage")
+  secondaryTasks   GenerationTask[]  @relation("SecondaryImage")
+  resultTasks      GenerationTask[]  @relation("ResultImage")
+  coverForProjects StyleProject[]    @relation("ProjectCoverImage")
+  rootForProjects  StyleProject[]    @relation("ProjectRootImage")
+  selectionItems   SelectionItem[]
+  competitorAnalyses CompetitorAnalysis[] @relation("CompetitorImage")
+
+  @@index([userId, type])
+  @@index([styleProjectId, createdAt])
+}
+
+model SelectionItem {
+  id             String   @id @default(cuid())
+  userId         Int
+  imageId        String
+  styleProjectId String?
+  sourceTaskId   String?
+  status         String   @default("candidate")
+  decisionTag    String?
+  note           String?
+  scoreResult    String?
+  costRiskResult String?
+  listingContent String?
+  shareToken     String?  @unique
+  shareEnabled   Boolean  @default(false)
+  shareExpiresAt DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  image      Image         @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  styleProject StyleProject? @relation(fields: [styleProjectId], references: [id], onDelete: SetNull)
+  competitorAnalyses CompetitorAnalysis[]
+  sampleTasks SampleTask[]
+
+  @@unique([userId, imageId])
+  @@index([userId, updatedAt])
+  @@index([styleProjectId, updatedAt])
+  @@index([status])
+  @@index([shareToken])
+}
+
+model CompetitorAnalysis {
+  id                 String   @id @default(cuid())
+  userId             Int
+  selectionItemId     String
+  competitorImageId   String?
+  competitorImageUrl  String?
+  competitorNotes     String?
+  result              String
+  createdAt           DateTime @default(now())
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  selectionItem SelectionItem @relation(fields: [selectionItemId], references: [id], onDelete: Cascade)
+  competitorImage Image?      @relation("CompetitorImage", fields: [competitorImageId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([selectionItemId, createdAt])
+}
+
+model SampleTask {
+  id              String   @id @default(cuid())
+  userId          Int
+  selectionItemId String
+  styleProjectId  String?
+  status          String   @default("todo")
+  factoryName     String?
+  quoteAmount     String?
+  dueDate         DateTime?
+  notes           String?
+  packageSnapshot String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  selectionItem SelectionItem @relation(fields: [selectionItemId], references: [id], onDelete: Cascade)
+  styleProject  StyleProject? @relation(fields: [styleProjectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, updatedAt])
+  @@index([selectionItemId])
+  @@index([status])
+}
+
+model ModelConfig {
+  id           Int      @id @default(autoincrement())
+  name         String
+  provider     String
+  type         String
+  endpoint     String
+  costPerCall  Int      @default(0)
+  isEnabled    Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model OptionConfig {
+  id        Int      @id @default(autoincrement())
+  type      String
+  key       String
+  label     String
+  category  String?
+  sortOrder Int      @default(0)
+  isEnabled Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([type, key])
+  @@index([type, sortOrder])
+}
+
+model FeaturePricing {
+  id          Int      @id @default(autoincrement())
+  featureKey  String   @unique
+  displayName String
+  description String?
+  pointsCost  Int      @default(1)
+  isEnabled   Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isEnabled, sortOrder])
+}

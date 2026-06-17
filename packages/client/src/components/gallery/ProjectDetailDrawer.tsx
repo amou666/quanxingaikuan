@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ClipboardList, Clock, Edit3, Loader2, Star, Trash2, Wrench, X } from 'lucide-react';
+import { Check, ChevronLeft, ClipboardList, Clock, Edit3, Loader2, MoreHorizontal, Star, Trash2, Wand2, Wrench, X } from 'lucide-react';
 import type { ImageAsset, StyleProject } from '@fashionai/shared';
-import { FEATURE_LABELS, IMAGE_ROLE_LABELS, REFERENCE_SELECTABLE_ROLES } from '@fashionai/shared/src/constants';
+import { FEATURE_LABELS, IMAGE_ROLE_LABELS, REFERENCE_SELECTABLE_ROLES, isTwoXImage } from '@fashionai/shared/src/constants';
 import {
   RECOLOR_RETAIN_TEXT,
   formatTargetColors,
@@ -12,11 +12,16 @@ import {
 } from '../../utils/generationRecord';
 import type { ProjectMeta } from './types';
 import ImageTile from './ImageTile';
+import Pagination from '../common/Pagination';
+import { listStyleProjectImages, unwrapApiData } from '../../api/client';
+import { canExtractSingleFromFeature } from '../../utils/extractableFeature';
+import { imageAssetUrl, uploadUrl } from '../../utils/imageUrl';
 
 export const PROJECT_SEASONS = ['春夏', '秋冬', '四季'];
 export const PROJECT_STATUSES = ['待选款', '推荐打样', '已打样', '已上架', '已淘汰'];
 export const PROJECT_TAGS = ['爆款', '直播', '走量', '通勤', '高级感', '童装', '高利润'];
 const TASK_PAGE_SIZE = 20;
+const IMAGE_PAGE_SIZE = 12;
 
 export function getProjectMeta(project?: StyleProject | null): ProjectMeta {
   if (!project) return {};
@@ -47,12 +52,14 @@ interface ProjectDetailDrawerProps {
   onDeleteImage: (imageId: string, event: React.MouseEvent) => void;
   onSetAsCurrentImage: (image: ImageAsset) => void;
   onAddToSelectionBoard: (image: ImageAsset) => void;
+  onUpscaleImage: (image: ImageAsset) => void;
   addingSelectionImageId?: string | null;
+  upscalingImageId?: string | null;
   onEnterWorkbench: (taskId: string) => void;
 }
 
 /**
- * 项目详情侧滑面板（GalleryPage 项目视图点开项目后）。
+ * 款式详情侧滑面板（GalleryPage 款式卡片点开后）。
  * 左：项目图片分组（按角色）；右：款式档案 + 元信息 + 生成记录。
  */
 export default function ProjectDetailDrawer({
@@ -73,10 +80,19 @@ export default function ProjectDetailDrawer({
   onDeleteImage,
   onSetAsCurrentImage,
   onAddToSelectionBoard,
+  onUpscaleImage,
   addingSelectionImageId,
+  upscalingImageId,
   onEnterWorkbench,
 }: ProjectDetailDrawerProps) {
   const [taskPage, setTaskPage] = useState(1);
+  const [imagePage, setImagePage] = useState(1);
+  const [activeImageRole, setActiveImageRole] = useState<string>('all');
+  const [openActionImageId, setOpenActionImageId] = useState<string | null>(null);
+  const [pagedProjectImages, setPagedProjectImages] = useState<ImageAsset[]>([]);
+  const [imageTotal, setImageTotal] = useState(0);
+  const [roleCounts, setRoleCounts] = useState<Record<string, number>>({});
+  const [imagesLoading, setImagesLoading] = useState(false);
   const tasks = useMemo(() => project?.tasks || [], [project?.tasks]);
   const totalTaskPages = Math.max(1, Math.ceil(tasks.length / TASK_PAGE_SIZE));
   const currentTaskPage = Math.min(taskPage, totalTaskPages);
@@ -87,7 +103,47 @@ export default function ProjectDetailDrawer({
 
   useEffect(() => {
     setTaskPage(1);
+    setImagePage(1);
+    setActiveImageRole('all');
+    setOpenActionImageId(null);
+    setPagedProjectImages(project?.images || []);
+    setImageTotal(project?._count?.images || project?.images?.length || 0);
+    setRoleCounts({});
   }, [project?.id]);
+
+  useEffect(() => {
+    if (!open || !project?.id) return;
+    let cancelled = false;
+    setImagesLoading(true);
+    listStyleProjectImages(project.id, {
+      role: activeImageRole === 'all' ? undefined : activeImageRole,
+      page: imagePage,
+      pageSize: IMAGE_PAGE_SIZE,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const data = unwrapApiData<{ items: ImageAsset[]; total: number; page?: number; roleCounts?: Record<string, number> }>(res);
+        setPagedProjectImages(data?.items || []);
+        setImageTotal(data?.total || 0);
+        setRoleCounts(data?.roleCounts || {});
+        const totalPages = Math.max(1, Math.ceil((data?.total || 0) / IMAGE_PAGE_SIZE));
+        if ((data?.page || imagePage) > totalPages) {
+          setImagePage(totalPages);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPagedProjectImages(project.images || []);
+        setImageTotal(project?._count?.images || project.images?.length || 0);
+        setRoleCounts({});
+      })
+      .finally(() => {
+        if (!cancelled) setImagesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeImageRole, imagePage, open, project?.id]);
 
   if (!open || !project) return null;
 
@@ -98,6 +154,29 @@ export default function ProjectDetailDrawer({
     groupedImages[key] = groupedImages[key] || [];
     groupedImages[key].push(image);
   }
+  const roleOrder = ['selected_style', 'reference', 'generated_canvas', 'model_reference', 'tech_pack_sheet'];
+  const roleTabs = Array.from(new Set([...Object.keys(roleCounts), ...Object.keys(groupedImages)]))
+    .filter((role) => (roleCounts[role] ?? groupedImages[role]?.length ?? 0) > 0)
+    .sort((a, b) => {
+    const ai = roleOrder.indexOf(a);
+    const bi = roleOrder.indexOf(b);
+    if (ai !== -1 || bi !== -1) return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+    return a.localeCompare(b);
+  });
+  const visibleImages = pagedProjectImages;
+  const totalImagePages = Math.max(1, Math.ceil(imageTotal / IMAGE_PAGE_SIZE));
+  const currentImagePage = Math.min(imagePage, totalImagePages);
+  const pagedImages = visibleImages;
+  const primaryImage =
+    groupedImages.selected_style?.[0] ||
+    groupedImages.reference?.[0] ||
+    groupedImages.generated_canvas?.[0] ||
+    project.images?.[0];
+  const keyImages = [
+    ...(groupedImages.selected_style || []).slice(0, 4),
+    ...(groupedImages.reference || []).slice(0, 2),
+    ...(groupedImages.generated_canvas || []).slice(0, 2),
+  ].filter((image, index, arr) => arr.findIndex((item) => item.id === image.id) === index);
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] animate-overlay-in" onClick={onClose}>
@@ -151,7 +230,7 @@ export default function ProjectDetailDrawer({
                 </div>
               )}
               <div className="text-xs text-slate-500">
-                {(project.images?.length || 0)} 张图片 / {(project.tasks?.length || 0)} 个任务
+                {(project._count?.images || imageTotal || project.images?.length || 0)} 张图片 / {(project.tasks?.length || 0)} 条出图记录
               </div>
             </div>
           </div>
@@ -168,75 +247,218 @@ export default function ProjectDetailDrawer({
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
           <div className="grid gap-5 lg:grid-cols-[1.25fr_0.75fr]">
-            {/* 左：图片分组 */}
+            {/* 左：主款 + 素材池 */}
             <div className="space-y-5">
-              {Object.entries(groupedImages).map(([role, roleImages]) => (
-                <section key={role} className="card">
-                  <div className="mb-3 flex items-center justify-between">
-                    <h3 className="font-semibold text-slate-950">
-                      {IMAGE_ROLE_LABELS[role] || '其他图片'}
-                    </h3>
-                    <span className="text-xs text-slate-400">{roleImages.length} 张</span>
+              <section className="card">
+                <div className="mb-3 flex items-center justify-between">
+                  <div>
+                    <h3 className="font-semibold text-slate-950">当前主款</h3>
+                    <p className="mt-1 text-xs text-slate-500">先看这个款最关键的图，其它图片放在下面素材池。</p>
                   </div>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                    {roleImages.map((image) => {
-                      const linkedTask =
-                        role === 'generated_canvas'
-                          ? project.tasks?.find((t) => t.resultImageId === image.id)
-                          : null;
-                      return (
-                        <div key={image.id} className="group relative">
-                          <ImageTile image={image} onOpen={() => onOpenImage(image)} compact>
-                            <div className="absolute right-1 top-1">
-                              <button
-                                type="button"
-                                onClick={(e) => onDeleteImage(image.id, e)}
-                                className="flex h-7 w-7 items-center justify-center rounded-xl bg-white/85 text-slate-500 shadow-sm backdrop-blur transition-all hover:bg-rose-50 hover:text-rose-600"
-                                title="删除图片"
-                              >
-                                <Trash2 size={14} />
-                              </button>
+                </div>
+                <div className="grid gap-4 md:grid-cols-[220px_1fr]">
+                  <button
+                    type="button"
+                    onClick={() => primaryImage && onOpenImage(primaryImage)}
+                    className="overflow-hidden rounded-2xl bg-slate-100 text-left disabled:cursor-default"
+                    disabled={!primaryImage}
+                  >
+                    <div className="aspect-[3/4]">
+                      {primaryImage ? (
+                        <img
+                          src={imageAssetUrl(primaryImage, 'preview')}
+                          alt={primaryImage.originalName || '当前主款'}
+                          className="h-full w-full object-cover"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-sm text-slate-400">暂无主款图</div>
+                      )}
+                    </div>
+                  </button>
+                  <div className="min-w-0">
+                    <div className="mb-2 text-xs font-semibold text-slate-500">关键图片</div>
+                    {keyImages.length > 0 ? (
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                        {keyImages.map((image) => (
+                          <button
+                            key={image.id}
+                            type="button"
+                            onClick={() => onOpenImage(image)}
+                            className="overflow-hidden rounded-xl border border-slate-100 bg-slate-50"
+                          >
+                            <div className="aspect-[3/4]">
+                              <img
+                                src={imageAssetUrl(image, 'thumb')}
+                                alt={image.originalName || ''}
+                                className="h-full w-full object-cover"
+                                loading="lazy"
+                                decoding="async"
+                              />
                             </div>
-                            {REFERENCE_SELECTABLE_ROLES.has(role) && (
-                              <div className={`mt-1.5 grid gap-1.5 ${role === 'selected_style' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-400">
+                        暂无关键图片
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="card">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold text-slate-950">素材池</h3>
+                    <p className="mt-1 text-xs text-slate-500">按分类分页查看，避免一次加载太多图片。</p>
+                  </div>
+                  <span className="text-xs text-slate-400">{imagesLoading ? '加载中...' : `${imageTotal} 张`}</span>
+                </div>
+                <div className="mb-3 flex gap-1 overflow-x-auto rounded-xl bg-slate-50 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveImageRole('all');
+                      setImagePage(1);
+                    }}
+                    className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                      activeImageRole === 'all' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    全部 {project._count?.images || imageTotal || project.images?.length || 0}
+                  </button>
+                  {roleTabs.map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => {
+                        setActiveImageRole(role);
+                        setImagePage(1);
+                      }}
+                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                        activeImageRole === role ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      {IMAGE_ROLE_LABELS[role] || '其他图片'} {groupedImages[role]?.length || 0}
+                    </button>
+                  ))}
+                </div>
+                {pagedImages.length > 0 ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                      {pagedImages.map((image) => {
+                        const role = image.role || (image.type === 'generated' ? 'generated_canvas' : 'reference');
+                        const linkedTask =
+                          role === 'generated_canvas'
+                            ? project.tasks?.find((t) => t.resultImageId === image.id)
+                            : null;
+                        return (
+                          <div key={image.id} className="group relative">
+                            <ImageTile image={image} onOpen={() => onOpenImage(image)} compact downloadPosition="stacked">
+                              <div className="absolute right-2 top-2 z-10">
                                 <button
                                   type="button"
-                                  onClick={() => onSetAsCurrentImage(image)}
-                                  className="flex min-h-8 items-center justify-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-1.5 py-1.5 text-[11px] font-medium leading-tight text-blue-600 transition-colors hover:bg-blue-600 hover:text-white"
+                                  onClick={(e) => onDeleteImage(image.id, e)}
+                                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm backdrop-blur transition-colors hover:bg-rose-500 hover:text-white"
+                                  title="删除图片"
                                 >
-                                  <Star size={12} />
-                                  设为当前参考图
+                                  <Trash2 size={14} />
                                 </button>
-                                {role === 'selected_style' && (
+                              </div>
+                              {REFERENCE_SELECTABLE_ROLES.has(role) && (
+                                <div className="relative mt-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => onAddToSelectionBoard(image)}
-                                    disabled={addingSelectionImageId === image.id}
-                                    className="flex min-h-8 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-1.5 py-1.5 text-[11px] font-medium leading-tight text-emerald-600 transition-colors hover:bg-emerald-600 hover:text-white disabled:opacity-60"
+                                    onClick={() => setOpenActionImageId((current) => (current === image.id ? null : image.id))}
+                                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white/80 px-2 text-xs font-medium text-slate-600 transition-colors hover:border-blue-200 hover:text-blue-700"
                                   >
-                                    {addingSelectionImageId === image.id ? <Loader2 size={12} className="animate-spin" /> : <ClipboardList size={12} />}
-                                    加入选款
+                                    <MoreHorizontal size={13} />
+                                    操作
                                   </button>
-                                )}
-                              </div>
-                            )}
-                            {role === 'generated_canvas' && linkedTask && (
-                              <button
-                                type="button"
-                                onClick={() => onEnterWorkbench(linkedTask.id)}
-                                className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-600 hover:text-white"
-                              >
-                                <Wrench size={12} />
-                                进入工作台
-                              </button>
-                            )}
-                          </ImageTile>
-                        </div>
-                      );
-                    })}
+                                  {openActionImageId === image.id && (
+                                    <div className="absolute right-0 top-9 z-30 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xl">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenActionImageId(null);
+                                          onSetAsCurrentImage(image);
+                                        }}
+                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-blue-600 transition-colors hover:bg-blue-50"
+                                      >
+                                        <Star size={13} />
+                                        设为当前参考图
+                                      </button>
+                                      {role === 'selected_style' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenActionImageId(null);
+                                            onAddToSelectionBoard(image);
+                                          }}
+                                          disabled={addingSelectionImageId === image.id}
+                                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-emerald-600 transition-colors hover:bg-emerald-50 disabled:opacity-60"
+                                        >
+                                          {addingSelectionImageId === image.id ? <Loader2 size={13} className="animate-spin" /> : <ClipboardList size={13} />}
+                                          加入选款
+                                        </button>
+                                      )}
+                                      {role === 'selected_style' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (isTwoXImage(image)) return;
+                                            setOpenActionImageId(null);
+                                            onUpscaleImage(image);
+                                          }}
+                                          disabled={upscalingImageId === image.id || isTwoXImage(image)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-amber-700 transition-colors hover:bg-amber-50 disabled:opacity-60"
+                                        >
+                                          {upscalingImageId === image.id ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+                                          {isTwoXImage(image) ? '已高清' : '变高清'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                                      {role === 'generated_canvas' && linkedTask && canExtractSingleFromFeature(linkedTask.feature) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEnterWorkbench(linkedTask.id)}
+                                  className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-600 hover:text-white"
+                                >
+                                  <Wrench size={12} />
+                                  进入工作台
+                                </button>
+                              )}
+                            </ImageTile>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {imageTotal > IMAGE_PAGE_SIZE && (
+                      <div className="mt-4">
+                        <Pagination
+                          page={currentImagePage}
+                          totalPages={totalImagePages}
+                          total={imageTotal}
+                          pageSize={IMAGE_PAGE_SIZE}
+                          onPageChange={setImagePage}
+                          totalLabel="张图片"
+                          compact
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400">
+                    这个分类暂无图片
                   </div>
-                </section>
-              ))}
+                )}
+              </section>
             </div>
 
             {/* 右：款式档案 + 信息 + 记录 */}
@@ -346,9 +568,11 @@ export default function ProjectDetailDrawer({
                           <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100">
                             {imagePath ? (
                               <img
-                                src={`/uploads/${imagePath}`}
+                                src={uploadUrl(imagePath)}
                                 alt="生成结果缩略图"
                                 className="h-full w-full object-cover"
+                                loading="lazy"
+                                decoding="async"
                               />
                             ) : (
                               <div className="flex h-full w-full items-center justify-center text-slate-300">
@@ -382,27 +606,15 @@ export default function ProjectDetailDrawer({
                       );
                     })}
                     {tasks.length > TASK_PAGE_SIZE && (
-                      <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
-                        <span>第 {currentTaskPage} / {totalTaskPages} 页，共 {tasks.length} 条</span>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setTaskPage((page) => Math.max(1, page - 1))}
-                            disabled={currentTaskPage <= 1}
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            上一页
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTaskPage((page) => Math.min(totalTaskPages, page + 1))}
-                            disabled={currentTaskPage >= totalTaskPages}
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            下一页
-                          </button>
-                        </div>
-                      </div>
+                      <Pagination
+                        page={currentTaskPage}
+                        totalPages={totalTaskPages}
+                        total={tasks.length}
+                        pageSize={TASK_PAGE_SIZE}
+                        onPageChange={setTaskPage}
+                        totalLabel="条记录"
+                        compact
+                      />
                     )}
                   </div>
                 ) : (

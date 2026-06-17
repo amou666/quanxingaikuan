@@ -28,6 +28,12 @@ class MoveImageDto {
   styleProjectId!: string;
 }
 
+class ReplaceImageFileDto {
+  @IsString()
+  @IsNotEmpty()
+  sourceImageId!: string;
+}
+
 class FactoryParamsContextDto {
   @IsOptional()
   @IsString()
@@ -118,6 +124,24 @@ export class ImagesController {
   @Get(':id')
   async getImage(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.imagesService.getImage(id, user.id);
+  }
+
+  @Post(':id/copy')
+  async copyImageToProject(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: MoveImageDto,
+  ) {
+    return this.imagesService.copyImageToProject(id, user.id, body.styleProjectId);
+  }
+
+  @Post(':id/replace-file')
+  async replaceImageFile(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: ReplaceImageFileDto,
+  ) {
+    return this.imagesService.replaceImageFile(id, user.id, body.sourceImageId);
   }
 
   @Patch(':id')

@@ -33,6 +33,9 @@ export class JwtAuthGuard implements CanActivate {
       if (!user) {
         throw new UnauthorizedException('User not found');
       }
+      if (user.status !== 'active') {
+        throw new UnauthorizedException('账号已被禁用，请重新登录');
+      }
       request.currentUser = user;
       return true;
     } catch (err: any) {
