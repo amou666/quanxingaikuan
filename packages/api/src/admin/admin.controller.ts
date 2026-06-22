@@ -36,6 +36,11 @@ class UpdateUserDto {
 
   @IsOptional()
   @IsString()
+  @IsIn(['fashion', 'jewelry'])
+  businessDomain?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(64)
   password?: string;
 }

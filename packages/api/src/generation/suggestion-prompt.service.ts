@@ -5,6 +5,7 @@ type SuggestionPromptParams = {
   category: string;
   material?: string;
   requirements?: string;
+  businessDomain?: 'fashion' | 'jewelry' | string;
   selectedStyles?: string[];
   selectedCategories?: string[];
   selectedScenes?: string[];
@@ -14,6 +15,9 @@ type SuggestionPromptParams = {
 @Injectable()
 export class SuggestionPromptService {
   buildReshapeSuggestionsPrompt(params: SuggestionPromptParams): string {
+    if (params.businessDomain === 'jewelry') {
+      return this.buildJewelryReshapeSuggestionsPrompt(params);
+    }
     return `你是一位专业的时尚设计师。请根据下面的服装信息，生成 40 种不同的款式改版方案。
 
 重要要求：
@@ -35,6 +39,9 @@ ${this.buildDiversityText(params)}
   }
 
   buildAddElementSuggestionsPrompt(params: SuggestionPromptParams): string {
+    if (params.businessDomain === 'jewelry') {
+      return this.buildJewelryAddElementSuggestionsPrompt(params);
+    }
     return `你是一位专业的服装商品设计师。请根据下面的服装信息，生成 40 种不同的加点卖点方案。
 
 重要要求：
@@ -54,6 +61,60 @@ ${this.buildDiversityText(params)}
 ["胸前小面积刺绣", "袖口撞色织带", "下摆抽绳细节"]
 
 请生成 40 种加点卖点方案：`;
+  }
+
+  private buildJewelryReshapeSuggestionsPrompt(params: SuggestionPromptParams): string {
+    return `你是一位专业的首饰商品设计师和首饰工艺顾问。请根据下面的首饰信息，生成 40 种不同的首饰改款方案。
+
+重要要求：
+- 只输出简体中文。
+- 只返回 JSON 字符串数组，不要 Markdown，不要解释文字。
+- 每项 8-22 个字，短、准、可点击，老板一眼能懂。
+- 每项都必须是真实首饰可打样方向，不要写服装词，不要出现领口、袖口、下摆、腰线、面料、版型等服饰术语。
+- 围绕首饰结构、比例、主石/副石、链条、扣头、连接环、开合结构、镶嵌方式、金属色、表面工艺、吊坠/戒面/耳坠/链节/发夹结构等变化。
+- 必须适合当前首饰品类：戒指、项链、耳饰、手链、胸针、发饰、套装要分别给适合该品类的改法。
+- 40 个方案之间要有明显差异，不要同义重复，不要只换颜色。
+
+首饰信息：
+${this.buildBaseInfo(params)}
+${this.buildDiversityText(params)}
+
+品类参考：
+- 戒指：戒臂、戒面、主石、副石、爪镶、包镶、开口、叠戴、宽窄、戒圈比例。
+- 项链：吊坠、链型、链长、扣头、连接环、主石比例、Y链、多层链、吊坠层次。
+- 耳饰：耳钉、耳坠、耳圈、耳夹、垂坠长度、不对称、耳骨夹、流苏。
+- 手链：链节、串珠、吊牌、调节扣、开口镯、叠戴、编织、主装饰位。
+- 胸针：别针结构、主体轮廓、花型/动物/几何、珐琅、镶石、挂链。
+- 发饰：发夹、发箍、抓夹、发梳、珍珠排布、花朵结构、流苏。
+- 套装：同元素延展、主次款、项链配耳饰、戒指配手链、礼盒套组。
+
+输出示例：
+["主石放大做利润款", "链条改细蛇骨链", "吊坠加一圈副石"]
+
+请生成 40 种首饰改款方案：`;
+  }
+
+  private buildJewelryAddElementSuggestionsPrompt(params: SuggestionPromptParams): string {
+    return `你是一位专业的首饰商品设计师和直播电商选品顾问。请根据下面的首饰信息，生成 40 种不同的首饰加卖点方案。
+
+重要要求：
+- 只输出简体中文。
+- 只返回 JSON 字符串数组，不要 Markdown，不要解释文字。
+- 每项 6-18 个字，短、准、可点击，适合非专业老板选择。
+- 每项都应该是在原首饰基础上增加商业卖点，不是彻底换品类，也不是单纯换颜色。
+- 不要写服装词，不要出现领口、袖口、下摆、腰线、面料、版型等服饰术语。
+- 覆盖宝石、珍珠、刻字、吊坠、纹理、链条、叠戴、多戴法、礼物寓意、情侣/纪念、节日主题、直播镜头卖点、低成本高级感等方向。
+- 必须适合当前首饰品类和生产逻辑，不要推荐无法打样或容易断裂变形的结构。
+- 40 个方案之间要有明显差异，不要同义重复。
+
+首饰信息：
+${this.buildBaseInfo(params)}
+${this.buildDiversityText(params)}
+
+输出示例：
+["加可刻字吊牌", "主石周围加副石", "做成情侣寓意款"]
+
+请生成 40 种首饰加卖点方案：`;
   }
 
   private buildBaseInfo(params: SuggestionPromptParams) {
@@ -113,6 +174,12 @@ ${this.buildDiversityText(params)}
       jumpsuit: '连体装',
       underwear: '内衣',
       accessory: '配饰',
+      ring: '戒指',
+      necklace: '项链',
+      earring: '耳饰',
+      bracelet: '手链',
+      brooch: '胸针',
+      hair_accessory: '发饰',
     };
     return map[category] || category;
   }

@@ -158,6 +158,7 @@ export default function WorkbenchPage() {
         styleProjectId: activeStyleId || task?.styleProjectId || undefined,
         role: 'selected_style',
         createProject: !activeStyleId && !task?.styleProjectId,
+        sourceTaskId: task?.id || taskId,
       });
       const image = unwrapApiData<any>(res);
       if (!image?.id) {

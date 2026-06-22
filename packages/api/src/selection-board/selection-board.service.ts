@@ -77,6 +77,9 @@ const SELECTION_PRICING = {
   competitor: 'selection_competitor',
 } as const;
 
+const normalizeBusinessDomain = (value?: string | null) =>
+  value === 'jewelry' ? 'jewelry' : 'fashion';
+
 const safeJsonFromAi = (text: string, fallback: any) => {
   const raw = String(text || '')
     .trim()
@@ -135,12 +138,21 @@ export class SelectionBoardService {
   }
 
   private async requireItem(userId: number, id: string) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const item = await this.prisma.selectionItem.findFirst({
-      where: { id, userId },
+      where: { id, userId, businessDomain },
       include: this.itemInclude(),
     });
     if (!item) throw new NotFoundException('选款项不存在');
     return item;
+  }
+
+  private async getUserBusinessDomain(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { businessDomain: true },
+    });
+    return normalizeBusinessDomain(user?.businessDomain);
   }
 
   private async generateShareToken() {
@@ -165,7 +177,11 @@ export class SelectionBoardService {
     }
 
     const mimeType = image.mimeType || 'image/jpeg';
-    const analysis = await this.aiClient.analyzeImage(`data:${mimeType};base64,${buffer.toString('base64')}`, userId);
+    const analysis = await this.aiClient.analyzeImage(
+      `data:${mimeType};base64,${buffer.toString('base64')}`,
+      userId,
+      normalizeBusinessDomain(image.businessDomain),
+    );
     await this.prisma.image.update({
       where: { id: image.id },
       data: {
@@ -275,8 +291,9 @@ export class SelectionBoardService {
   }
 
   async addItem(userId: number, input: AddItemInput) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const image = await this.prisma.image.findFirst({
-      where: { id: input.imageId, userId },
+      where: { id: input.imageId, userId, businessDomain },
       include: { styleProject: { select: { id: true } } },
     });
     if (!image) throw new NotFoundException('图片不存在');
@@ -284,18 +301,23 @@ export class SelectionBoardService {
     const styleProjectId = input.styleProjectId || image.styleProjectId || null;
     if (styleProjectId) {
       const project = await this.prisma.styleProject.findFirst({
-        where: { id: styleProjectId, userId },
+        where: { id: styleProjectId, userId, businessDomain },
         select: { id: true },
       });
       if (!project) throw new BadRequestException('项目不存在');
     }
     let sourceTaskId = image.sourceTaskId || null;
     if (input.sourceTaskId) {
+      const taskImageMatch: Array<Record<string, string>> = [{ resultImageId: image.id }];
+      if (image.sourceTaskId) {
+        taskImageMatch.push({ id: image.sourceTaskId });
+      }
       const sourceTask = await this.prisma.generationTask.findFirst({
         where: {
           id: input.sourceTaskId,
           userId,
-          resultImageId: image.id,
+          businessDomain,
+          OR: taskImageMatch,
         },
         select: { id: true },
       });
@@ -315,6 +337,7 @@ export class SelectionBoardService {
       },
       create: {
         userId,
+        businessDomain,
         imageId: image.id,
         sourceTaskId,
         styleProjectId,
@@ -330,7 +353,8 @@ export class SelectionBoardService {
     options: { page?: number; pageSize?: number; status?: string; styleProjectId?: string; q?: string } = {},
   ) {
     const p = this.pagination.normalize(options);
-    const where: any = { userId };
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const where: any = { userId, businessDomain };
     if (options.status) where.status = options.status;
     if (options.styleProjectId) where.styleProjectId = options.styleProjectId;
     if (options.q?.trim()) {
@@ -412,6 +436,8 @@ export class SelectionBoardService {
           select: {
             id: true,
             filePath: true,
+            thumbPath: true,
+            previewPath: true,
             originalName: true,
             category: true,
           },
@@ -577,8 +603,9 @@ JSON 结构：
     const item = await this.requireItem(userId, id);
     if (!input.competitorImageId) throw new BadRequestException('请先上传竞品图片');
 
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const competitorImage = await this.prisma.image.findFirst({
-      where: { id: input.competitorImageId, userId },
+      where: { id: input.competitorImageId, userId, businessDomain },
     });
     if (!competitorImage) throw new NotFoundException('竞品图片不存在');
     const pointsCost = await this.prepareFeatureCharge(userId, SELECTION_PRICING.competitor);
@@ -676,7 +703,10 @@ JSON 结构：
 
   async createSampleTask(userId: number, selectionItemId: string, input: SampleTaskInput) {
     const item = await this.requireItem(userId, selectionItemId);
-    const existing = await this.prisma.sampleTask.findFirst({ where: { userId, selectionItemId } });
+    const businessDomain = normalizeBusinessDomain(item.businessDomain);
+    const existing = await this.prisma.sampleTask.findFirst({
+      where: { userId, selectionItemId, selectionItem: { businessDomain } },
+    });
     const previousSnapshot = existing ? parseJson(existing.packageSnapshot, {}) : {};
     const baseSnapshot = {
       imageId: item.imageId,
@@ -715,7 +745,8 @@ JSON 结构：
 
   async listSampleTasks(userId: number, options: { page?: number; pageSize?: number; status?: string } = {}) {
     const p = this.pagination.normalize(options);
-    const where: any = { userId };
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const where: any = { userId, selectionItem: { businessDomain } };
     if (options.status) where.status = options.status;
     const [items, total] = await Promise.all([
       this.prisma.sampleTask.findMany({
@@ -738,7 +769,10 @@ JSON 结构：
   }
 
   async updateSampleTask(userId: number, id: string, input: SampleTaskInput) {
-    const task = await this.prisma.sampleTask.findFirst({ where: { id, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const task = await this.prisma.sampleTask.findFirst({
+      where: { id, userId, selectionItem: { businessDomain } },
+    });
     if (!task) throw new NotFoundException('打样任务不存在');
     const previousSnapshot = parseJson(task.packageSnapshot, {});
     const updated = await this.prisma.sampleTask.update({

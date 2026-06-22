@@ -34,6 +34,28 @@ const isSampleViewFeature = (feature?: string | null) =>
 const isThreeViewLikeFeature = (feature?: string | null) =>
   feature === 'three_view' || isSampleViewFeature(feature);
 
+const normalizeBusinessDomain = (value?: string | null) =>
+  value === 'jewelry' ? 'jewelry' : 'fashion';
+
+const buildImageOutputOptions = (
+  feature?: string | null,
+  referenceImage?: { width?: number | null; height?: number | null } | null,
+) => {
+  if (isThreeViewLikeFeature(feature)) {
+    return { size: '1024x576', aspectRatio: '16:9' };
+  }
+
+  if (feature === 'image_hd') {
+    const width = referenceImage?.width || 0;
+    const height = referenceImage?.height || 0;
+    if (width > height * 1.1) return { size: '2048x1536', aspectRatio: '4:3' };
+    if (height > width * 1.1) return { size: '1536x2048', aspectRatio: '3:4' };
+    return { size: '2048x2048', aspectRatio: '1:1' };
+  }
+
+  return undefined;
+};
+
 const promptFeatureForTask = (feature: string) =>
   isThreeViewLikeFeature(feature) ? 'three_view' : feature;
 
@@ -92,13 +114,22 @@ export class GenerationService implements OnModuleInit {
 
   // ============ Task CRUD ============
 
+  private async getUserBusinessDomain(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { businessDomain: true },
+    });
+    return normalizeBusinessDomain(user?.businessDomain);
+  }
+
   async createTask(userId: number, dto: any) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     // B 修复：从 FeaturePricingService 取积分（后台可配）
     const cost = this.featurePricing.getPointsCost(dto.feature);
     this.featurePricing.isEnabled(dto.feature); // throws if disabled
 
     const refImage = await this.prisma.image.findFirst({
-      where: { id: dto.referenceImageId, userId },
+      where: { id: dto.referenceImageId, userId, businessDomain },
     });
     if (!refImage) {
       throw new BadRequestException('参考图不存在');
@@ -109,14 +140,14 @@ export class GenerationService implements OnModuleInit {
       throw new BadRequestException('当前图片不能作为主参考图，请选择原图或提取单款');
     }
 
-    const styleProjectId = await this.resolveStyleProjectId(userId, dto.styleProjectId, refImage);
+    const styleProjectId = await this.resolveStyleProjectId(userId, businessDomain, dto.styleProjectId, refImage);
     if (styleProjectId && refImage.styleProjectId && refImage.styleProjectId !== styleProjectId) {
       throw new BadRequestException('参考图不属于当前项目，请重新选择');
     }
 
     if (dto.secondaryImageId) {
       const secImage = await this.prisma.image.findFirst({
-        where: { id: dto.secondaryImageId, userId },
+        where: { id: dto.secondaryImageId, userId, businessDomain },
       });
       if (!secImage) {
         throw new BadRequestException('辅助参考图不存在');
@@ -126,6 +157,9 @@ export class GenerationService implements OnModuleInit {
       }
       if (dto.feature === 'try_on' && secImage.role !== 'model_reference') {
         throw new BadRequestException('一键上身需要选择或上传模特图');
+      }
+      if (dto.feature === 'fusion' && secImage.role === 'model_reference') {
+        throw new BadRequestException('两款融合的图 B 不能选择模特图，请选择服装参考图或提取单款');
       }
     }
 
@@ -153,6 +187,7 @@ export class GenerationService implements OnModuleInit {
       const createdTask = await tx.generationTask.create({
         data: {
           userId,
+          businessDomain,
           feature: dto.feature,
           category: dto.category,
           material: dto.material || null,
@@ -188,10 +223,12 @@ export class GenerationService implements OnModuleInit {
     return presentGenerationTask(task);
   }
 
-  async listTasks(userId: number, status?: string, page?: number, pageSize?: number) {
+  async listTasks(userId: number, status?: string, page?: number, pageSize?: number, styleProjectId?: string) {
     const p = this.pagination.normalize({ page, pageSize });
-    const where: any = { userId };
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const where: any = { userId, businessDomain };
     if (status) where.status = status;
+    if (styleProjectId) where.styleProjectId = styleProjectId;
 
     const [items, total] = await Promise.all([
       this.prisma.generationTask.findMany({
@@ -208,8 +245,9 @@ export class GenerationService implements OnModuleInit {
   }
 
   async getTask(id: string, userId: number) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const task = await this.prisma.generationTask.findFirst({
-      where: { id, userId },
+      where: { id, userId, businessDomain },
       include: { referenceImage: true, secondaryImage: true, resultImage: true },
     });
     if (!task) throw new NotFoundException('任务不存在');
@@ -217,18 +255,37 @@ export class GenerationService implements OnModuleInit {
   }
 
   async refundTask(id: string, userId: number) {
-    const task = await this.prisma.generationTask.findFirst({ where: { id, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const task = await this.prisma.generationTask.findFirst({ where: { id, userId, businessDomain } });
     if (!task) throw new NotFoundException('任务不存在');
+    if (task.status === 'refunded') {
+      return { message: '已退款' };
+    }
     if (task.status !== 'failed') {
       throw new BadRequestException('仅失败任务可退款');
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existingRefund = await tx.pointsTransaction.findFirst({
+        where: { relatedTaskId: id, action: 'task_refund' },
+      });
+      if (existingRefund) {
+        await tx.generationTask.updateMany({
+          where: { id, userId, status: 'failed' },
+          data: { status: 'refunded', lockedAt: null },
+        });
+        return 'already-refunded';
+      }
+
       const claimed = await tx.generationTask.updateMany({
         where: { id, userId, status: 'failed' },
         data: { status: 'refunded', lockedAt: null },
       });
       if (claimed.count !== 1) {
+        const refunded = await tx.pointsTransaction.findFirst({
+          where: { relatedTaskId: id, action: 'task_refund' },
+        });
+        if (refunded) return 'already-refunded';
         throw new BadRequestException('该任务已处理或已退款');
       }
 
@@ -257,15 +314,17 @@ export class GenerationService implements OnModuleInit {
           relatedTaskId: id,
         },
       });
+      return 'refunded';
     });
 
-    return { message: '退款成功' };
+    return { message: result === 'already-refunded' ? '已退款' : '退款成功' };
   }
 
   // ============ AI Analyze ============
 
   async aiAnalyzeVariants(userId: number, dto: any) {
     const isAddElement = dto.purpose === 'add_element';
+    const businessDomain = await this.getUserBusinessDomain(userId);
     // AI 智能分析也扣积分（后台可配）
     const cost = this.featurePricing.getPointsCost('ai_analyze');
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
@@ -273,9 +332,10 @@ export class GenerationService implements OnModuleInit {
       throw new BadRequestException(`积分不足（需要 ${cost}，当前 ${user?.pointsBalance ?? 0}）`);
     }
 
+    const promptParams = { ...dto, businessDomain };
     const prompt = isAddElement
-      ? this.suggestionPrompt.buildAddElementSuggestionsPrompt(dto)
-      : this.suggestionPrompt.buildReshapeSuggestionsPrompt(dto);
+      ? this.suggestionPrompt.buildAddElementSuggestionsPrompt(promptParams)
+      : this.suggestionPrompt.buildReshapeSuggestionsPrompt(promptParams);
 
     try {
       const response = await this.aiClient.generateText(prompt, {}, userId);
@@ -305,13 +365,13 @@ export class GenerationService implements OnModuleInit {
           .filter(line => line.length >= 4 && line.length <= 60)
           .slice(0, 40);
         if (variants.length === 0) {
-          variants = this.getCategoryFallbackVariants(dto.category, isAddElement);
+          variants = this.getCategoryFallbackVariants(dto.category, isAddElement, businessDomain);
         }
       }
 
       variants = variants.filter(v => typeof v === 'string' && v.length >= 2);
       if (variants.length === 0) {
-        variants = this.getCategoryFallbackVariants(dto.category, isAddElement);
+        variants = this.getCategoryFallbackVariants(dto.category, isAddElement, businessDomain);
       }
 
       await this.chargeAiAnalyze(userId, cost, isAddElement ? 'add_element' : 'reshape');
@@ -322,7 +382,7 @@ export class GenerationService implements OnModuleInit {
         throw error;
       }
       this.logger.error(`[aiAnalyzeVariants] AI 请求异常: ${error.message}`);
-      const variants = this.getCategoryFallbackVariants(dto.category, isAddElement);
+      const variants = this.getCategoryFallbackVariants(dto.category, isAddElement, businessDomain);
       return { variants, pointsCost: cost, fallback: true };
     }
   }
@@ -355,8 +415,9 @@ export class GenerationService implements OnModuleInit {
   }
 
   async generateSalesCopy(userId: number, dto: { imageId: string; audience?: string; channel?: string }) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const image = await this.prisma.image.findFirst({
-      where: { id: dto.imageId, userId },
+      where: { id: dto.imageId, userId, businessDomain },
     });
     if (!image) {
       throw new NotFoundException('图片不存在');
@@ -367,15 +428,16 @@ export class GenerationService implements OnModuleInit {
       try { analysis = JSON.parse(image.analysisResult); } catch { analysis = {}; }
     } else {
       const imageBase64 = await this.readImageAsBase64(image);
-      analysis = await this.aiClient.analyzeImage(`data:${image.mimeType || 'image/jpeg'};base64,${imageBase64}`, userId);
+      analysis = await this.aiClient.analyzeImage(`data:${image.mimeType || 'image/jpeg'};base64,${imageBase64}`, userId, businessDomain);
       await this.prisma.image.update({
         where: { id: image.id },
         data: { analysisResult: JSON.stringify(analysis) },
       });
     }
 
-    const prompt = `你是服装电商运营，请基于以下服装分析结果生成中文销售资料。
-服装信息：${JSON.stringify(analysis)}
+    const productLabel = businessDomain === 'jewelry' ? '首饰' : '服装';
+    const prompt = `你是${productLabel}电商运营，请基于以下${productLabel}分析结果生成中文销售资料。
+${productLabel}信息：${JSON.stringify(analysis)}
 目标人群：${dto.audience || '大众消费者'}
 渠道：${dto.channel || '直播间、电商详情页'}
 
@@ -427,7 +489,10 @@ export class GenerationService implements OnModuleInit {
     }
   }
 
-  private getCategoryFallbackVariants(categoryLabel: string, isAddElement: boolean): string[] {
+  private getCategoryFallbackVariants(categoryLabel: string, isAddElement: boolean, businessDomain: 'fashion' | 'jewelry' = 'fashion'): string[] {
+    if (businessDomain === 'jewelry') {
+      return this.getJewelryFallbackVariants(categoryLabel, isAddElement);
+    }
     if (isAddElement) {
       return [
         '加蕾丝花边点缀', '加金属扣装饰', '加刺绣图案', '加口袋设计',
@@ -457,6 +522,41 @@ export class GenerationService implements OnModuleInit {
       return [...base, ...bottomDetails].slice(0, 16);
     }
     return [...base, ...topDetails].slice(0, 16);
+  }
+
+  private getJewelryFallbackVariants(categoryLabel: string, isAddElement: boolean): string[] {
+    const cat = String(categoryLabel || '').toLowerCase();
+    const commonReshape = [
+      '主石放大做利润款', '副石围一圈更闪', '金属边改细更精致', '比例拉长更显瘦',
+      '改成开口可调结构', '加层次做叠戴款', '表面改拉丝质感', '边缘加珠边细节',
+      '改成双色金属拼接', '减少厚重做轻量款', '强化中轴对称感', '做成礼物套装感',
+      '结构改轻薄更好戴', '主副石层次拉开', '改成小红书精致款', '改成直播吸睛款',
+    ];
+    const commonAdd = [
+      '加可刻字吊牌', '加生日石卖点', '加情侣纪念寓意', '加小钻点缀',
+      '加珍珠柔和感', '加星月符号卖点', '加高级拉丝纹理', '加礼盒送礼感',
+      '加直播闪点结构', '加可叠戴卖点', '加可调节结构', '加低成本副石',
+      '加节日主题符号', '加多戴法卖点', '加轻奢包装感', '加主石颜色记忆点',
+    ];
+    const byCategory: Record<string, string[]> = isAddElement ? {
+      ring: ['戒臂加小钻排布', '戒面加刻字内圈', '主石旁加副石', '做情侣对戒寓意'],
+      necklace: ['吊坠加活动小牌', '链尾加延长链', '扣头加品牌感', '吊坠加一圈副石'],
+      earring: ['耳坠加流苏线条', '做可拆两戴结构', '耳钉加珍珠点缀', '耳圈加小吊坠'],
+      bracelet: ['链尾加吊牌', '加可调节扣', '串珠加主装饰位', '做叠戴组合卖点'],
+      brooch: ['胸针加挂链', '主体加珐琅色块', '边缘加小钻', '加礼服场景卖点'],
+      hair_accessory: ['发夹加珍珠排布', '抓夹加金属纹理', '发箍加花朵点缀', '发梳加流苏'],
+      set: ['项链耳饰同元素', '戒指手链成套', '主次款礼盒组合', '同宝石色系列'],
+    } : {
+      ring: ['戒臂改细双线', '戒面改椭圆比例', '主石改横向镶嵌', '改成开口戒结构'],
+      necklace: ['链条改蛇骨链', '吊坠改水滴比例', '改成Y字链结构', '改双层项链组合'],
+      earring: ['耳钉改长耳坠', '耳圈改小吊坠', '左右做不对称', '改成耳夹结构'],
+      bracelet: ['链节改粗细错落', '改开口手镯结构', '主饰移到中间位', '改串珠手链结构'],
+      brooch: ['主体改几何轮廓', '改花朵胸针结构', '增加挂链层次', '改珐琅色块轮廓'],
+      hair_accessory: ['发夹改弧形比例', '抓夹改花瓣结构', '发箍改珍珠排布', '发梳改流线造型'],
+      set: ['扩成项链耳饰套', '扩成戒指手链套', '统一主石做系列', '做高低价组合款'],
+    };
+    const matchedKey = Object.keys(byCategory).find((key) => cat.includes(key));
+    return [...(matchedKey ? byCategory[matchedKey] : []), ...(isAddElement ? commonAdd : commonReshape)].slice(0, 40);
   }
 
   // ============ Core Generation Pipeline ============
@@ -501,7 +601,7 @@ export class GenerationService implements OnModuleInit {
         try { analysis = JSON.parse(task.referenceImage.analysisResult); } catch { analysis = {}; }
       } else {
         try {
-          analysis = await this.aiClient.analyzeImage(refBase64ForAnalysis, task.userId);
+          analysis = await this.aiClient.analyzeImage(refBase64ForAnalysis, task.userId, normalizeBusinessDomain(task.businessDomain));
           await this.prisma.image.update({
             where: { id: task.referenceImageId },
             data: { analysisResult: JSON.stringify(analysis) },
@@ -519,7 +619,7 @@ export class GenerationService implements OnModuleInit {
           try { secondaryAnalysis = JSON.parse(task.secondaryImage!.analysisResult); } catch { secondaryAnalysis = {}; }
         } else {
           try {
-            secondaryAnalysis = await this.aiClient.analyzeImage(secondaryBase64DataUrl, task.userId);
+            secondaryAnalysis = await this.aiClient.analyzeImage(secondaryBase64DataUrl, task.userId, normalizeBusinessDomain(task.businessDomain));
           } catch (error: any) {
             this.logger.warn(`Secondary analysis unavailable for task ${taskId}; continuing without it: ${error?.message || 'unknown error'}`);
             secondaryAnalysis = {};
@@ -546,6 +646,7 @@ export class GenerationService implements OnModuleInit {
         generationOptions: generationOptions || undefined,
         analysis: promptAnalysis,
         secondaryAnalysis,
+        businessDomain: normalizeBusinessDomain(task.businessDomain),
       };
 
       if (task.feature === 'series') {
@@ -568,7 +669,7 @@ export class GenerationService implements OnModuleInit {
 
         for (const result of results) {
           if (result.status === 'fulfilled') {
-            const resultImage = await this.saveGeneratedImage(result.value, task.userId, effectiveCategory, taskId, task.styleProjectId, 'generated_canvas');
+            const resultImage = await this.saveGeneratedImage(result.value, task.userId, normalizeBusinessDomain(task.businessDomain), effectiveCategory, taskId, task.styleProjectId, 'generated_canvas');
             const accepted = await this.completeTask(taskId, resultImage.id, task.userId, task.pointsCost);
             if (!accepted) await this.discardGeneratedImage(resultImage.id, task.userId);
             return;
@@ -589,11 +690,18 @@ export class GenerationService implements OnModuleInit {
           },
         });
 
+        const primaryImageBase64 = task.feature === 'try_on' && secondaryBase64
+          ? secondaryBase64
+          : refBase64;
+        const secondaryImageForGeneration = task.feature === 'try_on' && secondaryBase64
+          ? refBase64
+          : secondaryBase64 ?? undefined;
+
         const imageBase64 = await this.aiClient.generateImage(
           prompt,
-          refBase64,
-          secondaryBase64 ?? undefined,
-          isThreeViewLikeFeature(task.feature) ? { size: '1024x576', aspectRatio: '16:9' } : undefined,
+          primaryImageBase64,
+          secondaryImageForGeneration,
+          buildImageOutputOptions(task.feature, task.referenceImage),
           task.userId,
         );
         const resultRole = task.feature === 'model_asset'
@@ -604,6 +712,7 @@ export class GenerationService implements OnModuleInit {
         const resultImage = await this.saveGeneratedImage(
           imageBase64,
           task.userId,
+          normalizeBusinessDomain(task.businessDomain),
           effectiveCategory,
           taskId,
           task.styleProjectId,
@@ -642,6 +751,7 @@ export class GenerationService implements OnModuleInit {
   private async saveGeneratedImage(
     base64: string,
     userId: number,
+    businessDomain: 'fashion' | 'jewelry',
     category: string,
     taskId: string,
     styleProjectId?: string | null,
@@ -672,6 +782,7 @@ export class GenerationService implements OnModuleInit {
     const image = await this.prisma.image.create({
       data: {
         userId,
+        businessDomain,
         type: 'generated',
         originalName: `generated_${filename}`,
         filePath: relativePath,
@@ -690,7 +801,7 @@ export class GenerationService implements OnModuleInit {
     if (styleProjectId) {
       await this.prisma.styleProject.update({
         where: { id: styleProjectId },
-        data: { category, updatedAt: new Date() },
+        data: { category, businessDomain, updatedAt: new Date() },
       });
     }
 
@@ -793,44 +904,44 @@ export class GenerationService implements OnModuleInit {
    * 在被外部调用清理孤立文件时使用。
    */
   async cleanupOrphanFiles(): Promise<{ removed: number }> {
-    const all = await this.prisma.image.findMany({ select: { filePath: true } });
-    const knownPaths = new Set(all.map((i) => i.filePath));
+    const all = await this.prisma.image.findMany({
+      select: { filePath: true, thumbPath: true, previewPath: true },
+    });
+    const knownPaths = new Set(
+      all.flatMap((image) => [image.filePath, image.thumbPath, image.previewPath]).filter(Boolean),
+    );
     let removed = 0;
-    // 简单实现：扫描 uploads/ 下所有 png/jpg，对比数据库
     const fs = await import('fs/promises');
     const dirs = ['originals', 'generated', 'styles'];
-    for (const d of dirs) {
-      const full = join(this.uploadBase, d);
+    const scanDir = async (dir: string, base: string) => {
       try {
-        const entries = await fs.readdir(full, { withFileTypes: true });
-        for (const e of entries) {
-          if (e.isDirectory()) {
-            const sub = join(full, e.name);
-            const subEntries = await fs.readdir(sub, { withFileTypes: true });
-            for (const se of subEntries) {
-              if (se.isFile()) {
-                const rel = `${d}/${e.name}/${se.name}`;
-                if (!knownPaths.has(rel)) {
-                  try { await unlink(join(sub, se.name)); removed++; } catch { /* ignore */ }
-                }
-              }
-            }
-          } else if (e.isFile()) {
-            const rel = `${d}/${e.name}`;
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          const fullPath = join(dir, entry.name);
+          const rel = `${base}/${entry.name}`;
+          if (entry.isDirectory()) {
+            await scanDir(fullPath, rel);
+          } else if (entry.isFile()) {
             if (!knownPaths.has(rel)) {
-              try { await unlink(join(full, e.name)); removed++; } catch { /* ignore */ }
+              try {
+                await unlink(fullPath);
+                removed++;
+              } catch { /* ignore */ }
             }
           }
         }
       } catch { /* dir may not exist */ }
+    };
+    for (const d of dirs) {
+      await scanDir(join(this.uploadBase, d), d);
     }
     return { removed };
   }
 
-  private async resolveStyleProjectId(userId: number, requestedProjectId: string | undefined, refImage: any) {
+  private async resolveStyleProjectId(userId: number, businessDomain: 'fashion' | 'jewelry', requestedProjectId: string | undefined, refImage: any) {
     if (requestedProjectId) {
       const project = await this.prisma.styleProject.findFirst({
-        where: { id: requestedProjectId, userId },
+        where: { id: requestedProjectId, userId, businessDomain },
       });
       if (!project) {
         throw new BadRequestException('款式项目不存在');

@@ -95,6 +95,7 @@ export class ImagesController {
     return this.imagesService.upload(file, user.id, {
       styleProjectId: body?.styleProjectId || undefined,
       role: body?.role || undefined,
+      sourceTaskId: body?.sourceTaskId || undefined,
       createProject: body?.createProject === 'true',
     });
   }

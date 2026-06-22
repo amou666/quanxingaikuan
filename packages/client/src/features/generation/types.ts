@@ -144,6 +144,16 @@ export interface GenerationWorkspaceCache {
   taskFeature: string | null;
   taskStatus: string;
   taskResult: any;
+  perFeatureTasks?: Record<
+    string,
+    {
+      taskId: string | null;
+      taskStatus: string;
+      taskResult: any;
+      syncFailureCount?: number;
+      syncError?: string | null;
+    }
+  >;
   aiAnalysisResults: string[];
   selectedVariants: number[];
   selectedStyles: string[];

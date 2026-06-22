@@ -60,6 +60,11 @@ export default function App() {
     return <LoginPage />;
   }
 
+  if (user.businessDomain === 'jewelry' && !getAppRelativePath().startsWith('/jewelry')) {
+    window.location.href = '/jewelry/';
+    return <PageFallback />;
+  }
+
   return (
     <ToastProvider>
       <ActiveStyleProvider>

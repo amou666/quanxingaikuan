@@ -1,4 +1,5 @@
 import { Images, Star, Trash2 } from 'lucide-react';
+import { memo } from 'react';
 import type { StyleProject } from '@fashionai/shared';
 import type { ProjectMeta } from './types';
 import { imageAssetUrl } from '../../utils/imageUrl';
@@ -14,9 +15,9 @@ interface ProjectCardProps {
 
 /**
  * 项目卡：封面（优先 rootImage → reference → original → coverImage → selected_style → 兜底）、
- * 标题、款号 / 状态、季节/标签、缩略图堆、设为当前项目按钮、删除按钮。
+ * 标题、款号 / 状态、季节/标签、图片数量、设为当前项目按钮、删除按钮。
  */
-export default function ProjectCard({
+function ProjectCard({
   project,
   meta,
   onOpen,
@@ -35,21 +36,22 @@ export default function ProjectCard({
     thumbnails.find((img) => img.role === 'generated_canvas') ||
     thumbnails.find((img) => img.type === 'generated') ||
     thumbnails[0];
+  const imageCount = project._count?.images ?? thumbnails.length;
   const previewImages = [
     ...(cover ? [cover] : []),
     ...thumbnails.filter((image) => image.id !== cover?.id),
-  ];
+  ].slice(0, 4);
 
   return (
     <div
-      className={`card group overflow-hidden p-0 text-left transition-all hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-500/10 relative ${
+      className={`card group relative overflow-hidden !p-0 text-left transition-colors hover:border-blue-200 ${
         isActive ? 'border-blue-400 ring-2 ring-blue-200' : ''
       }`}
     >
       <button
         type="button"
         onClick={onDelete}
-        className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-lg bg-white/80 text-slate-400 opacity-0 shadow-sm backdrop-blur transition-all hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
+        className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-lg bg-white/90 text-slate-400 opacity-0 shadow-sm transition-all hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
         title="删除项目"
       >
         <Trash2 size={14} />
@@ -60,7 +62,7 @@ export default function ProjectCard({
             <img
               src={imageAssetUrl(cover, 'thumb')}
               alt={project.name}
-              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              className="h-full w-full scale-[1.04] object-cover"
               loading="lazy"
               decoding="async"
             />
@@ -87,9 +89,9 @@ export default function ProjectCard({
               ))}
             </div>
           )}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div className="flex -space-x-2">
-              {previewImages.slice(0, 4).map((image) => (
+              {previewImages.map((image) => (
                 <img
                   key={image.id}
                   src={imageAssetUrl(image, 'thumb')}
@@ -102,7 +104,7 @@ export default function ProjectCard({
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
               <Images size={13} />
-              {project._count?.images ?? thumbnails.length} 张
+              {imageCount} 张
             </span>
           </div>
         </div>
@@ -129,3 +131,5 @@ export default function ProjectCard({
     </div>
   );
 }
+
+export default memo(ProjectCard);

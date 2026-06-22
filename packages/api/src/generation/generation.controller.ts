@@ -30,6 +30,8 @@ const VALID_FEATURES = [
   'model_asset',
   'try_on',
   'image_hd',
+  'jewelry_series',
+  'jewelry_photoshoot',
   'three_view',
   'sample_style_view',
   'sample_line_view',
@@ -49,6 +51,23 @@ class GenerationOptionsDto {
   @IsOptional()
   @IsString()
   mode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoAnalyzed?: boolean;
+
+  @IsOptional()
+  @IsObject()
+  analysis?: Record<string, any>;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  analysisSummary?: string;
+
+  @IsOptional()
+  @IsString()
+  businessGoal?: string;
 
   @IsOptional()
   @IsString()
@@ -115,7 +134,35 @@ class GenerationOptionsDto {
 
   @IsOptional()
   @IsString()
+  fusionBodySource?: string;
+
+  @IsOptional()
+  @IsString()
+  fusionGemSource?: string;
+
+  @IsOptional()
+  @IsString()
+  fusionChainSource?: string;
+
+  @IsOptional()
+  @IsString()
   bossPlan?: string;
+
+  @IsOptional()
+  @IsString()
+  market?: string;
+
+  @IsOptional()
+  @IsString()
+  priceBand?: string;
+
+  @IsOptional()
+  @IsString()
+  costLevel?: string;
+
+  @IsOptional()
+  @IsString()
+  variation?: string;
 
   @IsOptional()
   @IsString()
@@ -154,9 +201,33 @@ class GenerationOptionsDto {
   seriesAssortment?: string;
 
   @IsOptional()
+  @IsString()
+  seriesMix?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  seriesRoles?: string[];
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   targetMaterials?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preserveItems?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  changeItems?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  sellingPoints?: string[];
 
   @IsOptional()
   @IsArray()
@@ -176,6 +247,11 @@ class GenerationOptionsDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
+  sellingPointDirections?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
   elementLabels?: string[];
 
   @IsOptional()
@@ -185,6 +261,71 @@ class GenerationOptionsDto {
   @IsOptional()
   @IsObject()
   tryOn?: Record<string, any>;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  photoshootScenes?: string[];
+
+  @IsOptional()
+  @IsString()
+  photoshootFidelity?: string;
+
+  @IsOptional()
+  @IsString()
+  photoshootStylePreset?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryMode?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryDirection?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryVariation?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryChannel?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryPriceBand?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryAudience?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryCostLevel?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryHookType?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryStructure?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryGemstone?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryCraft?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelrySceneStyle?: string;
+
+  @IsOptional()
+  @IsString()
+  jewelryWorkflowVersion?: string;
 }
 
 class CreateTaskDto {
@@ -333,8 +474,9 @@ export class GenerationController {
     @Query('status') status?: string,
     @Query('page') page: number = 1,
     @Query('pageSize') pageSize: number = 20,
+    @Query('styleProjectId') styleProjectId?: string,
   ) {
-    return this.generationService.listTasks(user.id, status, page, pageSize);
+    return this.generationService.listTasks(user.id, status, page, pageSize, styleProjectId);
   }
 
   @Get('tasks/:id')

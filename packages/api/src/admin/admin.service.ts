@@ -22,6 +22,7 @@ export class AdminService {
       username: user.username,
       nickname: user.nickname,
       role: user.role,
+      businessDomain: user.businessDomain || 'fashion',
       status: user.status,
       pointsBalance: user.pointsBalance,
       frozenPoints: user.frozenPoints,
@@ -116,6 +117,7 @@ export class AdminService {
     nickname?: string;
     status?: string;
     role?: string;
+    businessDomain?: string;
     password?: string;
   }, actorUserId?: number) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
@@ -138,6 +140,10 @@ export class AdminService {
     if (data.role !== undefined) {
       if (!['user', 'admin'].includes(data.role)) throw new BadRequestException('Invalid role');
       updateData.role = data.role;
+    }
+    if (data.businessDomain !== undefined) {
+      if (!['fashion', 'jewelry'].includes(data.businessDomain)) throw new BadRequestException('Invalid businessDomain');
+      updateData.businessDomain = data.businessDomain;
     }
     if (data.password !== undefined && data.password.trim()) {
       if (data.password.length < 6 || data.password.length > 64) {

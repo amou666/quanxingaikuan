@@ -804,12 +804,12 @@ export default function HomePage() {
                   const groupEnabled = group.features.some((key) => featurePricingMap[key]?.isEnabled !== false);
 
                   return (
-                    <div key={group.key} className="animate-card-enter h-full">
+                    <div key={group.key} className="animate-card-enter h-full min-w-0">
                       <button
                         type="button"
                         onClick={() => handleEnterFeature(group.primaryFeature)}
                         disabled={!groupEnabled}
-                        className={`group card relative flex h-full flex-col overflow-hidden text-left transition-all ${
+                        className={`group card relative flex h-full min-h-[178px] w-full min-w-0 flex-col overflow-hidden text-left transition-all ${
                           groupEnabled
                             ? 'hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-500/10'
                             : 'cursor-not-allowed opacity-55'
@@ -824,8 +824,8 @@ export default function HomePage() {
                           </span>
                         </div>
                         <div className="mt-3 min-h-0 flex-1">
-                          <h3 className="text-base font-semibold leading-tight text-slate-950">{group.label}</h3>
-                          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{group.description}</p>
+                          <h3 className="line-clamp-2 text-base font-semibold leading-tight text-slate-950">{group.label}</h3>
+                          <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-500">{group.description}</p>
                         </div>
                         <div className="mt-auto flex items-center border-t border-slate-100 pt-2.5 text-xs font-semibold text-blue-600">
                           <span>{groupEnabled ? '进入选择' : '已关闭'}</span>

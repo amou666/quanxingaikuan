@@ -1,7 +1,7 @@
 import type { AddElementIntent, ReshapeAutoIntent } from './types';
 
 export const RESHAPE_AUTO_FALLBACKS: ReshapeAutoIntent[] = [
-  { label: 'AI自己出4款', prompt: 'AI根据这件衣服的品类、面料和卖点，直接生成4个更好卖的改款方案。' },
+  { label: '创意改款', prompt: 'AI根据这件衣服的品类、面料和卖点，直接生成4个更好卖的改款方案。' },
   { label: '按原款升级', prompt: '在不改变原款核心风格的前提下，升级版型、细节和卖点，生成4种更好卖的方案。' },
   { label: '直播爆款感', prompt: '改成更适合直播间售卖的款式，卖点更明显，生成4种方案。' },
   { label: '高级一点', prompt: '改得更高级、更有质感，减少廉价感，生成4种方案。' },
@@ -172,10 +172,10 @@ export const SERIES_HOOK_TYPES = [
 export const SERIES_ASSORTMENTS = [
   { key: '', label: '不指定', prompt: '' },
   { key: 'auto', label: 'AI判断', prompt: 'Assortment structure: let AI choose the best 4-item assortment structure for this mother style and commercial direction.' },
-  { key: 'balanced', label: '均衡货盘', prompt: 'Assortment structure: 1 traffic item, 1 livestream hero, 1 margin item, and 1 differentiated image item.' },
-  { key: 'volume_first', label: '走量优先', prompt: 'Assortment structure: 2 volume sellers, 1 livestream hook item, and 1 safe differentiated item.' },
-  { key: 'profit_first', label: '利润优先', prompt: 'Assortment structure: 1 stable traffic item, 2 margin items, and 1 premium image item.' },
-  { key: 'scene_series', label: '场景系列', prompt: 'Assortment structure: 4 related styles for different wearing scenes while keeping the same product DNA.' },
+  { key: 'balanced', label: '均衡货盘', prompt: 'Assortment structure: create a balanced mix covering traffic appeal, livestream appeal, margin potential, and a differentiated image style. This is internal planning only; do not draw role names or text.' },
+  { key: 'volume_first', label: '走量优先', prompt: 'Assortment structure: emphasize volume-selling options, with one stronger camera hook and one safe differentiated option. This is internal planning only; do not draw role names or text.' },
+  { key: 'profit_first', label: '利润优先', prompt: 'Assortment structure: emphasize higher-margin options, with one stable traffic option and one premium image option. This is internal planning only; do not draw role names or text.' },
+  { key: 'scene_series', label: '场景系列', prompt: 'Assortment structure: create related styles for different wearing scenes while keeping the same product DNA. This is internal planning only; do not draw scene names or text.' },
 ];
 
 export const TRY_ON_GENDERS = [

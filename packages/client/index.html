@@ -8,6 +8,26 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (function () {
+        var path = window.location.pathname;
+        if (path === '/') {
+          window.location.replace('/fashion/');
+          return;
+        }
+        if (path === '/jewelry') {
+          window.location.replace('/jewelry/' + window.location.search + window.location.hash);
+          return;
+        }
+        if (path === '/fashion') {
+          window.location.replace('/fashion/' + window.location.search + window.location.hash);
+          return;
+        }
+        if (!path.startsWith('/fashion') && !path.startsWith('/jewelry')) {
+          window.location.replace('/fashion' + path + window.location.search + window.location.hash);
+        }
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

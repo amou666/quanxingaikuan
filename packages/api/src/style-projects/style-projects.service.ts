@@ -13,6 +13,9 @@ interface ProjectBusinessInput {
   workbenchState?: Record<string, any> | null;
 }
 
+const normalizeBusinessDomain = (value?: string | null) =>
+  value === 'jewelry' ? 'jewelry' : 'fashion';
+
 @Injectable()
 export class StyleProjectsService {
   constructor(
@@ -49,6 +52,14 @@ export class StyleProjectsService {
     if (!value) return null;
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  private async getUserBusinessDomain(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { businessDomain: true },
+    });
+    return normalizeBusinessDomain(user?.businessDomain);
   }
 
   private imageRoleWhere(role?: string): Record<string, any> {
@@ -105,12 +116,13 @@ export class StyleProjectsService {
   }
 
   async create(userId: number, name: string) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const trimmedName = name.trim();
     if (!trimmedName) {
       throw new BadRequestException('项目名称不能为空');
     }
     const project = await this.prisma.styleProject.create({
-      data: { userId, name: trimmedName, folderPath: '' },
+      data: { userId, businessDomain, name: trimmedName, folderPath: '' },
     });
     const folderPath = `styles/${project.id}/`;
     return this.prisma.styleProject.update({
@@ -121,7 +133,8 @@ export class StyleProjectsService {
 
   async list(userId: number, options: { q?: string; since?: string; page?: number; pageSize?: number } = {}) {
     const p = this.pagination.normalize(options);
-    const where: any = { userId };
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const where: any = { userId, businessDomain };
     if (options.q) {
       where.name = { contains: options.q };
     }
@@ -177,16 +190,15 @@ export class StyleProjectsService {
   }
 
   async get(id: string, userId: number) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const project = await this.prisma.styleProject.findFirst({
-      where: { id, userId },
+      where: { id, userId, businessDomain },
       include: {
         rootImage: true,
         coverImage: true,
-        images: { orderBy: { createdAt: 'desc' }, take: 24 },
-        tasks: {
+        images: {
           orderBy: { createdAt: 'desc' },
-          take: 50,
-          include: { referenceImage: true, secondaryImage: true, resultImage: true },
+          take: 8,
         },
         _count: { select: { tasks: true, images: true } },
       },
@@ -196,14 +208,15 @@ export class StyleProjectsService {
   }
 
   async listImages(id: string, userId: number, options: { role?: string; page?: number; pageSize?: number } = {}) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const project = await this.prisma.styleProject.findFirst({
-      where: { id, userId },
+      where: { id, userId, businessDomain },
       select: { id: true },
     });
     if (!project) throw new NotFoundException('项目不存在');
 
     const p = this.pagination.normalize(options);
-    const where: any = { userId, styleProjectId: id, ...this.imageRoleWhere(options.role) };
+    const where: any = { userId, businessDomain, styleProjectId: id, ...this.imageRoleWhere(options.role) };
 
     const [items, total, countRows] = await Promise.all([
       this.prisma.image.findMany({
@@ -214,7 +227,7 @@ export class StyleProjectsService {
       }),
       this.prisma.image.count({ where }),
       this.prisma.image.findMany({
-        where: { userId, styleProjectId: id },
+        where: { userId, businessDomain, styleProjectId: id },
         select: { role: true, type: true },
       }),
     ]);
@@ -240,7 +253,8 @@ export class StyleProjectsService {
     activeReferenceImageId?: string | null;
     workbenchState?: Record<string, any> | null;
   }) {
-    const project = await this.prisma.styleProject.findFirst({ where: { id, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const project = await this.prisma.styleProject.findFirst({ where: { id, userId, businessDomain } });
     if (!project) throw new NotFoundException('项目不存在');
 
     const updateData: any = {};
@@ -264,7 +278,7 @@ export class StyleProjectsService {
     if (data.activeReferenceImageId !== undefined) {
       if (data.activeReferenceImageId) {
         const image = await this.prisma.image.findFirst({
-          where: { id: data.activeReferenceImageId, userId, styleProjectId: id },
+          where: { id: data.activeReferenceImageId, userId, businessDomain, styleProjectId: id },
           select: { id: true, role: true },
         });
         if (!image) {
@@ -291,12 +305,13 @@ export class StyleProjectsService {
    * A3 修复：setActiveReferenceImage 改用 prisma.update。
    */
   async setActiveReferenceImage(id: string, userId: number, imageId: string | null) {
-    const project = await this.prisma.styleProject.findFirst({ where: { id, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const project = await this.prisma.styleProject.findFirst({ where: { id, userId, businessDomain } });
     if (!project) throw new NotFoundException('项目不存在');
 
     if (imageId) {
       const image = await this.prisma.image.findFirst({
-        where: { id: imageId, userId, styleProjectId: id },
+        where: { id: imageId, userId, businessDomain, styleProjectId: id },
         select: { id: true, role: true },
       });
       if (!image) {
@@ -318,7 +333,8 @@ export class StyleProjectsService {
    * A3 修复：setWorkbenchState 改用 prisma.update。
    */
   async setWorkbenchState(id: string, userId: number, state: Record<string, any> | null) {
-    const project = await this.prisma.styleProject.findFirst({ where: { id, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const project = await this.prisma.styleProject.findFirst({ where: { id, userId, businessDomain } });
     if (!project) throw new NotFoundException('项目不存在');
 
     const updated = await this.prisma.styleProject.update({
@@ -333,8 +349,9 @@ export class StyleProjectsService {
    * 原代码只清数据库，导致磁盘上残留孤儿文件。
    */
   async delete(id: string, userId: number) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const project = await this.prisma.styleProject.findFirst({
-      where: { id, userId },
+      where: { id, userId, businessDomain },
       include: { images: true },
     });
     if (!project) throw new NotFoundException('项目不存在');
@@ -345,6 +362,7 @@ export class StyleProjectsService {
     const activeTaskCount = await this.prisma.generationTask.count({
       where: {
         userId,
+        businessDomain,
         status: { in: ['queued', 'processing'] },
         OR: [
           { styleProjectId: id },
@@ -365,6 +383,7 @@ export class StyleProjectsService {
       const historicalImageTaskCount = await this.prisma.generationTask.count({
         where: {
           userId,
+          businessDomain,
           OR: [
             { referenceImageId: { in: imageIds } },
             { secondaryImageId: { in: imageIds } },
@@ -379,11 +398,11 @@ export class StyleProjectsService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.generationTask.updateMany({
-        where: { userId, styleProjectId: id },
+        where: { userId, businessDomain, styleProjectId: id },
         data: { styleProjectId: null },
       });
 
-      await tx.image.deleteMany({ where: { userId, styleProjectId: id } });
+      await tx.image.deleteMany({ where: { userId, businessDomain, styleProjectId: id } });
       await tx.styleProject.delete({ where: { id } });
     });
 

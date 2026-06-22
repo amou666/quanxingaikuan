@@ -12,6 +12,7 @@ import { createImageDerivatives, removeImageFiles } from './image-derivatives';
 type UploadOptions = {
   styleProjectId?: string;
   role?: string;
+  sourceTaskId?: string;
   createProject?: boolean;
 };
 
@@ -84,6 +85,9 @@ function imageRoleWhere(role?: string): Record<string, any> {
   return or.length === 1 ? or[0] : { OR: or };
 }
 
+const normalizeBusinessDomain = (value?: string | null) =>
+  value === 'jewelry' ? 'jewelry' : 'fashion';
+
 /**
  * A4 修复：ImagesService 专注于"图片"管理。
  * - 项目 CRUD 全部由 StyleProjectsService 负责。
@@ -101,7 +105,16 @@ export class ImagesService {
     private pagination: PaginationHelper,
   ) {}
 
+  private async getUserBusinessDomain(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { businessDomain: true },
+    });
+    return normalizeBusinessDomain(user?.businessDomain);
+  }
+
   async upload(file: Express.Multer.File, userId: number, options: UploadOptions = {}) {
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const detectedFormat = detectImageFormat(file.buffer);
     if (!detectedFormat) {
       throw new BadRequestException('图片内容格式无效，仅支持 JPG、PNG、WEBP');
@@ -110,10 +123,25 @@ export class ImagesService {
     const filename = `${uuidv4()}${detectedFormat.ext}`;
 
     let styleProjectId = options.styleProjectId || null;
+    let sourceTaskId: string | null = null;
+
+    if (options.sourceTaskId) {
+      const sourceTask = await this.prisma.generationTask.findFirst({
+        where: { id: options.sourceTaskId, userId, businessDomain },
+        select: { id: true, styleProjectId: true },
+      });
+      if (!sourceTask) {
+        throw new BadRequestException('来源任务不存在');
+      }
+      sourceTaskId = sourceTask.id;
+      if (!styleProjectId && sourceTask.styleProjectId) {
+        styleProjectId = sourceTask.styleProjectId;
+      }
+    }
 
     if (styleProjectId) {
       const project = await this.prisma.styleProject.findFirst({
-        where: { id: styleProjectId, userId },
+        where: { id: styleProjectId, userId, businessDomain },
       });
       if (!project) {
         throw new BadRequestException('款式项目不存在');
@@ -129,7 +157,7 @@ export class ImagesService {
     if (!styleProjectId && options.createProject === true) {
       const projectName = this.buildDefaultProjectName(file.originalname);
       const project = await this.prisma.styleProject.create({
-        data: { userId, name: projectName, folderPath: '' },
+        data: { userId, businessDomain, name: projectName, folderPath: '' },
       });
       const folderPath = `styles/${project.id}/`;
       await this.prisma.styleProject.update({
@@ -161,6 +189,7 @@ export class ImagesService {
     const image = await this.prisma.image.create({
       data: {
         userId,
+        businessDomain,
         type: 'uploaded',
         originalName: file.originalname,
         filePath: relativePath,
@@ -170,6 +199,7 @@ export class ImagesService {
         height: derivatives.height,
         mimeType: detectedFormat.mimeType,
         styleProjectId,
+        sourceTaskId,
         role: options.role || (styleProjectId ? 'reference' : 'original'),
       },
     });
@@ -193,7 +223,8 @@ export class ImagesService {
 
   async list(userId: number, options: ListImagesOptions = {}) {
     const p = this.pagination.normalize(options);
-    const where: any = { userId };
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const where: any = { userId, businessDomain };
     if (options.type === 'uploaded' || options.type === 'generated') {
       where.type = options.type;
     }
@@ -234,17 +265,19 @@ export class ImagesService {
   }
 
   async getImage(imageId: string, userId: number) {
-    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } });
     if (!image) throw new NotFoundException('图片不存在');
     return image;
   }
 
   async moveImage(imageId: string, userId: number, targetProjectId: string) {
-    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } });
     if (!image) throw new NotFoundException('图片不存在');
 
     const project = await this.prisma.styleProject.findFirst({
-      where: { id: targetProjectId, userId },
+      where: { id: targetProjectId, userId, businessDomain },
     });
     if (!project) throw new NotFoundException('目标项目不存在');
     if (image.styleProjectId === targetProjectId) {
@@ -254,6 +287,7 @@ export class ImagesService {
     const referencedTaskCount = await this.prisma.generationTask.count({
       where: {
         userId,
+        businessDomain,
         OR: [
           { referenceImageId: imageId },
           { secondaryImageId: imageId },
@@ -307,11 +341,12 @@ export class ImagesService {
   }
 
   async copyImageToProject(imageId: string, userId: number, targetProjectId: string) {
-    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } });
     if (!image) throw new NotFoundException('图片不存在');
 
     const project = await this.prisma.styleProject.findFirst({
-      where: { id: targetProjectId, userId },
+      where: { id: targetProjectId, userId, businessDomain },
     });
     if (!project) throw new NotFoundException('目标项目不存在');
 
@@ -342,6 +377,7 @@ export class ImagesService {
         where: {
           id: image.sourceTaskId,
           userId,
+          businessDomain,
           styleProjectId: targetProjectId,
           resultImageId: image.id,
         },
@@ -353,6 +389,7 @@ export class ImagesService {
     const copied = await this.prisma.image.create({
       data: {
         userId,
+        businessDomain,
         type: image.type,
         originalName: image.originalName,
         filePath: newRelativePath,
@@ -378,9 +415,10 @@ export class ImagesService {
       throw new BadRequestException('不能用同一张图片替换自己');
     }
 
+    const businessDomain = await this.getUserBusinessDomain(userId);
     const [target, source] = await Promise.all([
-      this.prisma.image.findFirst({ where: { id: imageId, userId } }),
-      this.prisma.image.findFirst({ where: { id: sourceImageId, userId } }),
+      this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } }),
+      this.prisma.image.findFirst({ where: { id: sourceImageId, userId, businessDomain } }),
     ]);
     if (!target) throw new NotFoundException('目标图片不存在');
     if (!source) throw new NotFoundException('高清图片不存在');
@@ -397,19 +435,19 @@ export class ImagesService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.generationTask.updateMany({
-        where: { userId, resultImageId: sourceImageId },
+        where: { userId, businessDomain, resultImageId: sourceImageId },
         data: { resultImageId: imageId },
       });
       await tx.styleProject.updateMany({
-        where: { userId, rootImageId: sourceImageId },
+        where: { userId, businessDomain, rootImageId: sourceImageId },
         data: { rootImageId: imageId },
       });
       await tx.styleProject.updateMany({
-        where: { userId, coverImageId: sourceImageId },
+        where: { userId, businessDomain, coverImageId: sourceImageId },
         data: { coverImageId: imageId },
       });
       await tx.styleProject.updateMany({
-        where: { userId, activeReferenceImageId: sourceImageId },
+        where: { userId, businessDomain, activeReferenceImageId: sourceImageId },
         data: { activeReferenceImageId: imageId },
       });
       await tx.image.delete({ where: { id: sourceImageId } });
@@ -440,12 +478,14 @@ export class ImagesService {
    * 删图时也要清磁盘文件（B4 修复扩展）。
    */
   async deleteImage(imageId: string, userId: number) {
-    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } });
     if (!image) throw new NotFoundException('图片不存在');
 
     const activeReferenceTasks = await this.prisma.generationTask.count({
       where: {
         userId,
+        businessDomain,
         OR: [
           { referenceImageId: imageId },
           { secondaryImageId: imageId },
@@ -460,6 +500,7 @@ export class ImagesService {
     const historicalReferenceTasks = await this.prisma.generationTask.count({
       where: {
         userId,
+        businessDomain,
         OR: [
           { referenceImageId: imageId },
           { secondaryImageId: imageId },
@@ -474,15 +515,15 @@ export class ImagesService {
     await this.prisma.$transaction(async (tx) => {
       if (image.styleProjectId) {
         await tx.styleProject.updateMany({
-          where: { userId, coverImageId: imageId },
+          where: { userId, businessDomain, coverImageId: imageId },
           data: { coverImageId: null },
         });
         await tx.styleProject.updateMany({
-          where: { userId, rootImageId: imageId },
+          where: { userId, businessDomain, rootImageId: imageId },
           data: { rootImageId: null },
         });
         await tx.styleProject.updateMany({
-          where: { userId, activeReferenceImageId: imageId },
+          where: { userId, businessDomain, activeReferenceImageId: imageId },
           data: { activeReferenceImageId: null },
         });
       }
@@ -556,8 +597,9 @@ export class ImagesService {
    */
   async analyze(imageId: string, userId: number) {
     const cost = this.featurePricing.getPointsCost('ai_analyze');
+    const businessDomain = await this.getUserBusinessDomain(userId);
 
-    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId } });
+    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } });
     if (!image) throw new NotFoundException('图片不存在');
 
     if (image.analysisResult) {
@@ -583,7 +625,7 @@ export class ImagesService {
 
     let analysisResult: any;
     try {
-      analysisResult = await this.aiClient.analyzeImage(dataUrl, userId);
+      analysisResult = await this.aiClient.analyzeImage(dataUrl, userId, businessDomain);
     } catch (error) {
       throw new BadGatewayException(formatAiServiceError(error, 'AI 分析服务异常，请检查后台分析模型配置'));
     }
@@ -607,7 +649,8 @@ export class ImagesService {
         throw new BadRequestException(`积分不足（需要 ${cost}，当前 ${user?.pointsBalance ?? 0}）`);
       }
     }
-    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId } });
+    const businessDomain = await this.getUserBusinessDomain(userId);
+    const image = await this.prisma.image.findFirst({ where: { id: imageId, userId, businessDomain } });
     if (!image) throw new NotFoundException('图片不存在');
 
     const fullPath = join(this.uploadBase, image.filePath);

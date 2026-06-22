@@ -2,18 +2,20 @@ const { execFile, spawn } = require('node:child_process');
 const http = require('node:http');
 const os = require('node:os');
 
-const PORTS = [4000, 5173, 5174];
+const PORTS = [4000, 5173, 5174, 5175];
 
 const SERVICES = [
   { name: 'api', label: 'API', command: 'npm', args: ['run', 'dev:api'], url: 'http://127.0.0.1:4000/health', port: 4000 },
   { name: 'client', label: '前台', command: 'npm', args: ['run', 'dev:client'], url: 'http://127.0.0.1:5173/', port: 5173 },
   { name: 'admin', label: '后台', command: 'npm', args: ['run', 'dev:admin'], url: 'http://127.0.0.1:5174/', port: 5174 },
+  { name: 'jewelry', label: '首饰前台', command: 'npm', args: ['run', 'dev:jewelry'], url: 'http://127.0.0.1:5175/jewelry/', port: 5175 },
 ];
 
 const COLORS = {
   api: '\x1b[36m',
   client: '\x1b[32m',
   admin: '\x1b[35m',
+  jewelry: '\x1b[34m',
   reset: '\x1b[0m',
   dim: '\x1b[2m',
   red: '\x1b[31m',

@@ -5,7 +5,7 @@ import { useToast } from '../components/common/ToastProvider';
 import { usePolling } from '../hooks/usePolling';
 import { getFriendlyError, getHttpStatus } from '../utils/appErrors';
 import { canExtractSingleFromFeature } from '../utils/extractableFeature';
-import { uploadUrl } from '../utils/imageUrl';
+import { imageAssetUrl, uploadUrl } from '../utils/imageUrl';
 import { FEATURE_CONFIGS } from '@fashionai/shared/src/constants';
 import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
 import BackButton from '../components/common/BackButton';
@@ -142,12 +142,14 @@ export default function TaskDetailPage() {
               <h3 className="text-sm font-medium text-gray-500 mb-2">参考图</h3>
               <div
                 className="aspect-[3/4] rounded-lg overflow-hidden bg-gray-100 cursor-zoom-in"
-                onClick={() => setZoomedImage(uploadUrl(task.referenceImage.filePath))}
+                onClick={() => setZoomedImage(imageAssetUrl(task.referenceImage, 'preview'))}
               >
                 <img
-                  src={uploadUrl(task.referenceImage.filePath)}
+                  src={imageAssetUrl(task.referenceImage, 'preview')}
                   alt="参考图"
                   className="w-full h-full object-cover"
+                  loading="lazy"
+                  decoding="async"
                 />
               </div>
             </div>
@@ -157,12 +159,14 @@ export default function TaskDetailPage() {
               <h3 className="text-sm font-medium text-gray-500 mb-2">生成结果</h3>
               <div
                 className="aspect-[3/4] rounded-lg overflow-hidden bg-gray-100 cursor-zoom-in"
-                onClick={() => setZoomedImage(uploadUrl(task.resultImage.filePath))}
+                onClick={() => setZoomedImage(imageAssetUrl(task.resultImage, 'preview'))}
               >
                 <img
-                  src={uploadUrl(task.resultImage.filePath)}
+                  src={imageAssetUrl(task.resultImage, 'preview')}
                   alt="生成结果"
                   className="w-full h-full object-cover"
+                  loading="lazy"
+                  decoding="async"
                 />
               </div>
             </div>

@@ -88,6 +88,20 @@ export const FEATURE_CONFIGS: FeatureConfig[] = [
     // 三视图需要"先在编辑工作台提取单款"才有合适上下文，不在首页入口展示
     workbenchOnly: true,
   },
+  {
+    key: 'jewelry_series',
+    label: '首饰出系列款',
+    description: '围绕母款扩展走量款、直播款、利润款和差异款。',
+    defaultPointsCost: 30,
+    icon: 'Gem',
+  },
+  {
+    key: 'jewelry_photoshoot',
+    label: '做实拍图',
+    description: '首饰盒、支架、局部佩戴和电商主图一次生成。',
+    defaultPointsCost: 20,
+    icon: 'Gem',
+  },
 ];
 
 /**
@@ -111,11 +125,13 @@ export const DEFAULT_FEATURE_PRICING: Array<{
   { featureKey: 'model_asset',     displayName: '生成模特',       description: '生成单张可复用的真实模特参考图，并保存到项目模特分类',        pointsCost: 5,  sortOrder: 7 },
   { featureKey: 'try_on',          displayName: '一键上身',       description: '服装参考图 + 模特图，生成 2x2 四姿势模特上身组图',           pointsCost: 20, sortOrder: 8 },
   { featureKey: 'image_hd',        displayName: '图片变高清',     description: '对提取单款图做 AI 高清重绘，并替换原图',                    pointsCost: 5,  sortOrder: 9 },
-  { featureKey: 'three_view',      displayName: '三视图',         description: '生成正面、侧面、背面的三视图，方便工厂打样',                pointsCost: 10, sortOrder: 10 },
-  { featureKey: 'sample_style_view', displayName: '打样包-款式三视图', description: '打样包中生成彩色款式三视图',                           pointsCost: 10, sortOrder: 11 },
-  { featureKey: 'sample_line_view',  displayName: '打样包-线稿三视图', description: '打样包中基于款式三视图生成黑白线稿三视图',                 pointsCost: 10, sortOrder: 12 },
-  { featureKey: 'sample_factory_data', displayName: '打样包-工艺单资料', description: '打样包中生成工艺说明、尺寸表和打样资料初稿',              pointsCost: 5,  sortOrder: 13 },
-  { featureKey: 'pattern_asset',   displayName: 'AI 生成图案素材', description: '在图案参考融合中生成可用于服装图案融合的素材图',             pointsCost: 5,  sortOrder: 14 },
+  { featureKey: 'jewelry_series',  displayName: '首饰出系列款',   description: '围绕首饰母款扩展走量款、直播款、高利润款和差异款',          pointsCost: 30, sortOrder: 10 },
+  { featureKey: 'jewelry_photoshoot', displayName: '首饰做实拍图', description: '首饰参考图生成盒装、支架、局部佩戴和电商主图四宫格',          pointsCost: 20, sortOrder: 10 },
+  { featureKey: 'three_view',      displayName: '三视图',         description: '生成正面、侧面、背面的三视图，方便工厂打样',                pointsCost: 10, sortOrder: 11 },
+  { featureKey: 'sample_style_view', displayName: '打样包-款式三视图', description: '打样包中生成彩色款式三视图',                           pointsCost: 10, sortOrder: 12 },
+  { featureKey: 'sample_line_view',  displayName: '打样包-线稿三视图', description: '打样包中基于款式三视图生成黑白线稿三视图',                 pointsCost: 10, sortOrder: 13 },
+  { featureKey: 'sample_factory_data', displayName: '打样包-工艺单资料', description: '打样包中生成工艺说明、尺寸表和打样资料初稿',              pointsCost: 5,  sortOrder: 14 },
+  { featureKey: 'pattern_asset',   displayName: 'AI 生成图案素材', description: '在图案参考融合中生成可用于服装图案融合的素材图',             pointsCost: 5,  sortOrder: 15 },
   { featureKey: 'selection_business_analysis', displayName: '选款综合分析', description: '选款看板中一次生成爆款评分、成本工艺风险和上架资料', pointsCost: 5, sortOrder: 20 },
   { featureKey: 'selection_competitor', displayName: '选款竞品对比', description: '选款看板中上传竞品图，与原款逐项对比并给出改款建议', pointsCost: 5, sortOrder: 21 },
 ];
@@ -136,6 +152,16 @@ export const CATEGORY_OPTIONS: CategoryOption[] = [
   { key: 'jumpsuit', label: '连体衣' },
   { key: 'underwear', label: '内衣' },
   { key: 'accessory', label: '配饰' },
+];
+
+export const JEWELRY_CATEGORY_OPTIONS: CategoryOption[] = [
+  { key: 'ring', label: '戒指' },
+  { key: 'necklace', label: '项链' },
+  { key: 'earring', label: '耳饰' },
+  { key: 'bracelet', label: '手链' },
+  { key: 'brooch', label: '胸针' },
+  { key: 'hair_accessory', label: '发饰' },
+  { key: 'set', label: '套装' },
 ];
 
 // ============ Material Options ============
@@ -198,6 +224,28 @@ export const MATERIAL_OPTIONS: MaterialOption[] = [
   { key: 'knit', label: '针织', category: 'craft' },
   { key: 'woven', label: '梭织', category: 'craft' },
   { key: 'denim', label: '牛仔', category: 'craft' },
+];
+
+export const JEWELRY_MATERIAL_CATEGORIES: MaterialCategory[] = [
+  { key: 'metal', label: '贵金属' },
+  { key: 'gem', label: '宝石' },
+  { key: 'craft', label: '工艺' },
+  { key: 'surface', label: '表面质感' },
+];
+
+export const JEWELRY_MATERIAL_OPTIONS: MaterialOption[] = [
+  { key: 'gold', label: '黄金', category: 'metal' },
+  { key: 'white_gold', label: '白金', category: 'metal' },
+  { key: 'silver', label: '银', category: 'metal' },
+  { key: 'pearl', label: '珍珠', category: 'gem' },
+  { key: 'diamond', label: '钻石', category: 'gem' },
+  { key: 'colored_gemstone', label: '彩宝', category: 'gem' },
+  { key: 'enamel', label: '珐琅', category: 'craft' },
+  { key: 'inlay', label: '镶嵌', category: 'craft' },
+  { key: 'chain', label: '链条', category: 'craft' },
+  { key: 'engraving', label: '雕刻', category: 'craft' },
+  { key: 'polished', label: '抛光', category: 'surface' },
+  { key: 'brushed', label: '拉丝', category: 'surface' },
 ];
 
 // ============ Silhouette Options (for reshape) ============
@@ -316,6 +364,16 @@ export const FEATURE_COPY: Record<string, { label: string; description: string; 
     description: '生成正面、侧面、背面的三视图，方便工厂打样。',
     hint: '适合工厂对接',
   },
+  jewelry_series: {
+    label: '首饰出系列款',
+    description: '围绕母款扩展走量款、直播款、高利润款和差异卖点款。',
+    hint: '适合首饰选款',
+  },
+  jewelry_photoshoot: {
+    label: '首饰做实拍图',
+    description: '保留首饰原款，生成盒装、支架、局部佩戴和电商主图。',
+    hint: '适合上架素材',
+  },
 };
 
 export const FEATURE_LABELS: Record<string, string> = {
@@ -328,6 +386,8 @@ export const FEATURE_LABELS: Record<string, string> = {
   model_asset: '生成模特',
   try_on: '一键上身',
   image_hd: '图片变高清',
+  jewelry_series: '首饰出系列款',
+  jewelry_photoshoot: '首饰做实拍图',
   three_view: '三视图',
   sample_style_view: '打样包-款式三视图',
   sample_line_view: '打样包-线稿三视图',

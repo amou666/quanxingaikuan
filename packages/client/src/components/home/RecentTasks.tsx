@@ -69,14 +69,14 @@ export function TaskCard({ task, onClick }: TaskCardProps) {
     <button
       type="button"
       onClick={onClick}
-      className="card overflow-hidden p-0 text-left transition-all hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-500/10"
+      className="card overflow-hidden !p-0 text-left transition-all hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-500/10"
     >
       <div className="aspect-[3/4] bg-gradient-to-br from-blue-50 to-white">
         {task.resultImage ? (
           <img
             src={imageAssetUrl(task.resultImage, 'thumb')}
             alt="生成结果"
-            className="h-full w-full object-cover"
+            className="h-full w-full scale-[1.04] object-cover"
             loading="lazy"
             decoding="async"
           />
@@ -84,7 +84,7 @@ export function TaskCard({ task, onClick }: TaskCardProps) {
           <img
             src={imageAssetUrl(task.referenceImage, 'thumb')}
             alt="参考图"
-            className="h-full w-full object-cover opacity-60"
+            className="h-full w-full scale-[1.04] object-cover opacity-60"
             loading="lazy"
             decoding="async"
           />

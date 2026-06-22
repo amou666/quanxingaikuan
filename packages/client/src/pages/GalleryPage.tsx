@@ -39,13 +39,14 @@ import ImageTile from '../components/gallery/ImageTile';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ImagePreviewPortal from '../components/common/ImagePreviewPortal';
 import StyleFlowProgress from '../components/common/StyleFlowProgress';
+import { imageAssetUrl } from '../utils/imageUrl';
 import { IMAGE_ROLE_LABELS, FEATURE_LABELS, REFERENCE_SELECTABLE_ROLES, isReferenceSelectableRole } from '@fashionai/shared/src/constants';
 import type { ImageAsset, StyleProject } from '@fashionai/shared';
 
 type ViewMode = 'projects' | 'images';
 type FilterType = 'all' | (keyof typeof IMAGE_ROLE_LABELS);
 
-const PROJECT_PAGE_SIZE = 10;
+const PROJECT_PAGE_SIZE = 20;
 const IMAGE_PAGE_SIZE = 20;
 
 const FILTER_TABS: { key: FilterType; label: string }[] = [
@@ -116,6 +117,7 @@ export default function GalleryPage() {
   const [deleteProjectTarget, setDeleteProjectTarget] = useState<string | null>(null);
   const [addingSelectionImageId, setAddingSelectionImageId] = useState<string | null>(null);
   const [upscalingImageId, setUpscalingImageId] = useState<string | null>(null);
+  const [drawerRefreshToken, setDrawerRefreshToken] = useState(0);
 
   // ---- 图片放大预览 ----
   const [selectedImage, setSelectedImage] = useState<ImageAsset | null>(null);
@@ -306,6 +308,8 @@ export default function GalleryPage() {
         images: remainingImages,
         _count: { ...(selectedProject._count ?? { images: 0, tasks: 0 }), images: nextImageCount },
       });
+      setSelectedImage((current) => (current?.id === imageId ? null : current));
+      setDrawerRefreshToken((value) => value + 1);
       toast.success('图片已删除');
     } catch (err: any) {
       const status = err?.statusCode ?? err?.status;
@@ -422,6 +426,8 @@ export default function GalleryPage() {
           };
         });
         setImages((items) => items.map((item) => (item.id === image.id ? { ...item, ...updated } : item)));
+        setSelectedImage((current) => (current?.id === image.id ? { ...current, ...updated } : current));
+        setDrawerRefreshToken((value) => value + 1);
         toast.success('这张提取单款已变高清并替换原图');
       } catch (err: any) {
         toast.error(`变高清失败：${err?.message || '请稍后重试'}`);
@@ -554,9 +560,9 @@ export default function GalleryPage() {
             </div>
           ) : (
             <>
-              <div className="card-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {projects.map((project) => (
-                  <div key={project.id} className="animate-card-enter">
+                  <div key={project.id}>
                     <ProjectCard
                       project={project}
                       meta={getProjectMeta(project)}
@@ -658,6 +664,7 @@ export default function GalleryPage() {
         onUpscaleImage={upscaleSelectedStyleImage}
         addingSelectionImageId={addingSelectionImageId}
         upscalingImageId={upscalingImageId}
+        refreshToken={drawerRefreshToken}
         onEnterWorkbench={enterWorkbench}
       />
 
@@ -676,7 +683,10 @@ export default function GalleryPage() {
       {/* ============ 图片放大预览 ============ */}
       <ImagePreviewPortal
         open={!!selectedImage}
-        src={selectedImage ? `/uploads/${selectedImage.filePath}` : ''}
+        src={selectedImage ? imageAssetUrl(selectedImage, 'preview') : ''}
+        originalSrc={selectedImage ? imageAssetUrl(selectedImage, 'original') : ''}
+        downloadSrc={selectedImage ? imageAssetUrl(selectedImage, 'original') : ''}
+        downloadName={selectedImage?.originalName || undefined}
         alt={selectedImage?.originalName || '图片'}
         onClose={() => setSelectedImage(null)}
       />

@@ -15,6 +15,8 @@ const defaultCorsOrigins = [
   'http://localhost:5173',
   'http://127.0.0.1:5174',
   'http://localhost:5174',
+  'http://127.0.0.1:5175',
+  'http://localhost:5175',
 ];
 
 function parseCsvEnv(value?: string): string[] {
@@ -79,7 +81,8 @@ async function bootstrap() {
   }
 
   const port = process.env.SERVER_PORT || 4000;
-  await app.listen(port);
+  const host = process.env.HOST || process.env.SERVER_HOST || '127.0.0.1';
+  await app.listen(port, host);
   console.log(`API server running on http://localhost:${port}`);
   if (shouldEnableSwagger()) {
     console.log(`Swagger docs: http://localhost:${port}/docs`);

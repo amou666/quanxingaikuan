@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Download, ImageIcon } from 'lucide-react';
 import type { ImageAsset } from '@fashionai/shared';
 import { IMAGE_ROLE_LABELS, isTwoXImage } from '@fashionai/shared/src/constants';
@@ -26,13 +26,13 @@ const downloadImage = (image: ImageAsset, event: React.MouseEvent) => {
  * 单张图片磁贴：缩略图 + 失败降级 + 类型/角色标签。
  * children 渲染在缩略图下方，可由父组件注入"删除"、"设为当前参考图"、"进入工作台"等操作。
  */
-export default function ImageTile({ image, onOpen, compact = false, downloadPosition = 'top', children }: ImageTileProps) {
+function ImageTile({ image, onOpen, compact = false, downloadPosition = 'top', children }: ImageTileProps) {
   const [broken, setBroken] = useState(false);
   const downloadTopClass = downloadPosition === 'stacked' ? 'top-10' : 'top-2';
 
   return (
     <div className="group">
-      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-slate-50/60 backdrop-blur-sm ring-1 ring-slate-200/70">
+      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-slate-50 ring-1 ring-slate-200/70">
         <button
           type="button"
           onClick={onOpen}
@@ -47,7 +47,7 @@ export default function ImageTile({ image, onOpen, compact = false, downloadPosi
             <img
               src={imageAssetUrl(image, 'thumb')}
               alt={image.originalName || '图片'}
-              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              className="h-full w-full object-cover"
               loading="lazy"
               decoding="async"
               onError={() => setBroken(true)}
@@ -62,7 +62,7 @@ export default function ImageTile({ image, onOpen, compact = false, downloadPosi
         <button
           type="button"
           onClick={(event) => downloadImage(image, event)}
-          className={`absolute right-2 ${downloadTopClass} z-10 flex h-7 w-7 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm backdrop-blur transition-colors hover:bg-blue-600 hover:text-white`}
+          className={`absolute right-2 ${downloadTopClass} z-10 flex h-7 w-7 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm transition-colors hover:bg-blue-600 hover:text-white`}
           title="下载图片"
           aria-label="下载图片"
         >
@@ -83,3 +83,5 @@ export default function ImageTile({ image, onOpen, compact = false, downloadPosi
     </div>
   );
 }
+
+export default memo(ImageTile);

@@ -68,6 +68,7 @@ function serveFile(res, filePath) {
 }
 
 function createServer(distDir, port, name) {
+  const jewelryDistDir = path.join(root, 'packages', 'jewelry-client', 'dist');
   const server = http.createServer((req, res) => {
     if (!req.url) {
       res.writeHead(400);
@@ -85,10 +86,61 @@ function createServer(distDir, port, name) {
     }
 
     const urlPath = decodeURIComponent(req.url.split('?')[0]);
-    const safePath = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
+    if (name === 'Client' && urlPath === '/') {
+      res.writeHead(302, { location: '/fashion/' });
+      res.end();
+      return;
+    }
+    if (name === 'Client' && urlPath === '/jewelry') {
+      res.writeHead(302, { location: `/jewelry/${req.url.includes('?') ? `?${req.url.split('?')[1]}` : ''}` });
+      res.end();
+      return;
+    }
+    if (name === 'Client' && urlPath === '/fashion') {
+      res.writeHead(302, { location: `/fashion/${req.url.includes('?') ? `?${req.url.split('?')[1]}` : ''}` });
+      res.end();
+      return;
+    }
+    if (
+      name === 'Client' &&
+      !urlPath.startsWith('/fashion') &&
+      !urlPath.startsWith('/jewelry') &&
+      !urlPath.startsWith('/api/') &&
+      !urlPath.startsWith('/uploads/')
+    ) {
+      res.writeHead(302, { location: `/fashion${req.url}` });
+      res.end();
+      return;
+    }
+    if (name === 'Client' && (urlPath === '/jewelry' || urlPath.startsWith('/jewelry/'))) {
+      const jewelryPath = urlPath.replace(/^\/jewelry\/?/, '/');
+      const safeJewelryPath = path.normalize(jewelryPath).replace(/^(\.\.[/\\])+/, '');
+      let jewelryFilePath = path.join(jewelryDistDir, safeJewelryPath);
+      if (jewelryPath === '/' || !path.extname(jewelryFilePath)) {
+        jewelryFilePath = path.join(jewelryDistDir, 'index.html');
+      }
+      if (!jewelryFilePath.startsWith(jewelryDistDir)) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      fs.stat(jewelryFilePath, (error, stat) => {
+        if (error || !stat.isFile()) {
+          serveFile(res, path.join(jewelryDistDir, 'index.html'));
+          return;
+        }
+        serveFile(res, jewelryFilePath);
+      });
+      return;
+    }
+
+    const appPath = name === 'Client' && (urlPath === '/fashion' || urlPath.startsWith('/fashion/'))
+      ? urlPath.replace(/^\/fashion\/?/, '/')
+      : urlPath;
+    const safePath = path.normalize(appPath).replace(/^(\.\.[/\\])+/, '');
     let filePath = path.join(distDir, safePath);
 
-    if (urlPath === '/' || !path.extname(filePath)) {
+    if (appPath === '/' || !path.extname(filePath)) {
       filePath = path.join(distDir, 'index.html');
     }
 

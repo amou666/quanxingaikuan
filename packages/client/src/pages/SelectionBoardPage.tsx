@@ -19,6 +19,7 @@ import StyleFlowProgress from '../components/common/StyleFlowProgress';
 import { useToast } from '../components/common/ToastProvider';
 import { useActiveStyle } from '../contexts/ActiveStyleContext';
 import { getFriendlyError } from '../utils/appErrors';
+import { imageAssetUrl } from '../utils/imageUrl';
 
 const PAGE_SIZE = 20;
 
@@ -49,7 +50,7 @@ const STATUS_OPTIONS: Array<{ key: SelectionStatus; label: string; decisionTag: 
 ];
 
 function getImageUrl(item?: SelectionBoardItem | null) {
-  return item?.image?.filePath ? `/uploads/${item.image.filePath}` : '';
+  return imageAssetUrl(item?.image, 'thumb');
 }
 
 function getStyleLabel(item: SelectionBoardItem) {
@@ -313,11 +314,11 @@ export default function SelectionBoardPage() {
               const sampleTask = getLatestSampleTask(item);
 
               return (
-                <article key={item.id} className="overflow-hidden rounded-2xl border border-white/70 bg-white/80 shadow-sm backdrop-blur">
+                <article key={item.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm [content-visibility:auto] [contain-intrinsic-size:280px_470px]">
                   <div className="group block w-full bg-slate-100 text-left">
                     <div className="relative aspect-[4/5]">
                       {imageUrl ? (
-                        <img src={imageUrl} alt="选款图片" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" loading="lazy" decoding="async" />
+                        <img src={imageUrl} alt="选款图片" className="h-full w-full object-cover" loading="lazy" decoding="async" />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-sm text-slate-400">暂无图片</div>
                       )}
@@ -392,7 +393,7 @@ export default function SelectionBoardPage() {
                         <button
                           type="button"
                           onClick={() => navigate(`/selection-board/${item.id}/sample-pack`)}
-                          className="h-9 flex-1 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"
+                          className="h-9 flex-1 rounded-lg bg-blue-600 px-3 text-xs font-medium leading-tight text-white hover:bg-blue-700"
                         >
                           打样资料
                         </button>
@@ -401,7 +402,7 @@ export default function SelectionBoardPage() {
                           type="button"
                           onClick={() => handleSample(item)}
                           disabled={isItemAction(item, 'sample')}
-                          className="h-9 flex-1 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                          className="h-9 flex-1 rounded-lg bg-blue-600 px-3 text-xs font-medium leading-tight text-white hover:bg-blue-700 disabled:opacity-60"
                         >
                           {isItemAction(item, 'sample') ? <Loader2 size={15} className="mx-auto animate-spin" /> : '进入打样'}
                         </button>
@@ -411,7 +412,7 @@ export default function SelectionBoardPage() {
                           type="button"
                           onClick={() => handleTryOn(item)}
                           disabled={isItemAction(item, 'try_on')}
-                          className="h-9 flex-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-sm font-medium text-blue-700 hover:bg-blue-600 hover:text-white disabled:opacity-60"
+                          className="h-9 flex-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-medium leading-tight text-blue-700 hover:bg-blue-600 hover:text-white disabled:opacity-60"
                         >
                           {isItemAction(item, 'try_on') ? <Loader2 size={15} className="mx-auto animate-spin" /> : '一键上身'}
                         </button>

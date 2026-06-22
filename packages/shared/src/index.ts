@@ -10,6 +10,8 @@ export type GenerationFeature =
   | 'model_asset'
   | 'try_on'
   | 'image_hd'
+  | 'jewelry_series'
+  | 'jewelry_photoshoot'
   | 'three_view'
   | 'sample_style_view'
   | 'sample_line_view';
@@ -29,6 +31,8 @@ export type PricedFeatureKey =
   | 'model_asset'
   | 'try_on'
   | 'image_hd'
+  | 'jewelry_series'
+  | 'jewelry_photoshoot'
   | 'three_view'
   | 'sample_style_view'
   | 'sample_line_view'
@@ -41,6 +45,8 @@ export type TaskStatus = 'queued' | 'processing' | 'succeeded' | 'failed' | 'ref
 
 export type ImageType = 'uploaded' | 'generated';
 
+export type BusinessDomain = 'fashion' | 'jewelry';
+
 export type PointAction =
   | 'register_gift'
   | 'task_freeze'
@@ -50,6 +56,8 @@ export type PointAction =
   | 'analyze_consume';
 
 export type GarmentCategory = 'top' | 'bottom' | 'dress' | 'set' | 'outerwear' | 'jumpsuit' | 'underwear' | 'accessory';
+
+export type JewelryCategory = 'ring' | 'necklace' | 'earring' | 'bracelet' | 'brooch' | 'hair_accessory' | 'set';
 
 export type ModelType = 'vision' | 'image_generation';
 
@@ -65,6 +73,7 @@ export interface UserSummary {
   username?: string | null;
   nickname: string | null;
   role?: string | null;
+  businessDomain: BusinessDomain;
   status: string;
   pointsBalance: number;
   frozenPoints: number;
@@ -86,6 +95,7 @@ export interface PointsTransaction {
 export interface GenerationTask {
   id: string;
   userId: number;
+  businessDomain?: BusinessDomain;
   feature: GenerationFeature;
   category: string;
   material: string | null;
@@ -112,6 +122,7 @@ export interface GenerationTask {
 export interface ImageAsset {
   id: string;
   userId: number;
+  businessDomain?: BusinessDomain;
   type: ImageType;
   originalName: string | null;
   filePath: string;
@@ -135,6 +146,7 @@ export interface ImageAsset {
 export interface StyleProject {
   id: string;
   userId: number;
+  businessDomain?: BusinessDomain;
   name: string;
   folderPath?: string | null;
   coverImageId: string | null;
@@ -207,6 +219,23 @@ export interface CreateTaskInput {
   styleProjectId?: string;
   generationOptions?: Record<string, any>;
   genderGroup?: string;
+}
+
+export interface JewelryGenerationOptions {
+  jewelryWorkflowVersion?: string;
+  preserveItems?: string[];
+  changeItems?: string[];
+  sellingPoints?: string[];
+  market?: string;
+  priceBand?: string;
+  costLevel?: string;
+  photoshootScenes?: string[];
+  photoshootFidelity?: string;
+  seriesMix?: string;
+  seriesRoles?: string[];
+  fusionBodySource?: string;
+  fusionGemSource?: string;
+  fusionChainSource?: string;
 }
 
 export interface LoginInput {

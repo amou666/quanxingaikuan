@@ -7,11 +7,12 @@ export function imageAssetUrl(
   variant: ImageUrlVariant = 'original',
 ) {
   if (!image) return '';
-  const path = variant === 'thumb'
-    ? image.thumbPath || image.previewPath || image.filePath
-    : variant === 'preview'
-      ? image.previewPath || image.filePath
-      : image.filePath;
+  const path =
+    variant === 'thumb'
+      ? image.thumbPath || image.previewPath || image.filePath
+      : variant === 'preview'
+        ? image.previewPath || image.filePath
+        : image.filePath;
   return uploadUrl(path);
 }
 

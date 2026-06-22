@@ -43,7 +43,7 @@ export default function ProjectGrid({ projects, activeProjectId, loading, onOpen
             key={project.id}
             type="button"
             onClick={() => onOpen(project.id)}
-            className={`group relative flex flex-col overflow-hidden rounded-xl border bg-white text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
+            className={`group relative flex flex-col overflow-hidden rounded-xl border bg-white text-left transition-colors [content-visibility:auto] [contain-intrinsic-size:180px_300px] ${
               isActive
                 ? 'border-blue-400 ring-2 ring-blue-200'
                 : 'border-slate-100 hover:border-blue-200'
@@ -54,7 +54,7 @@ export default function ProjectGrid({ projects, activeProjectId, loading, onOpen
                 <img
                   src={imageAssetUrl(project.coverImage, 'thumb')}
                   alt={project.name}
-                  className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                  className="h-full w-full object-cover"
                   loading="lazy"
                   decoding="async"
                   onError={(e) => {

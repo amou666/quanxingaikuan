@@ -1,0 +1,10 @@
+ALTER TABLE "User" ADD COLUMN "businessDomain" TEXT NOT NULL DEFAULT 'fashion';
+ALTER TABLE "StyleProject" ADD COLUMN "businessDomain" TEXT NOT NULL DEFAULT 'fashion';
+ALTER TABLE "GenerationTask" ADD COLUMN "businessDomain" TEXT NOT NULL DEFAULT 'fashion';
+ALTER TABLE "Image" ADD COLUMN "businessDomain" TEXT NOT NULL DEFAULT 'fashion';
+ALTER TABLE "SelectionItem" ADD COLUMN "businessDomain" TEXT NOT NULL DEFAULT 'fashion';
+CREATE INDEX "User_businessDomain_idx" ON "User"("businessDomain");
+CREATE INDEX "StyleProject_userId_businessDomain_updatedAt_idx" ON "StyleProject"("userId", "businessDomain", "updatedAt");
+CREATE INDEX "GenerationTask_userId_businessDomain_createdAt_idx" ON "GenerationTask"("userId", "businessDomain", "createdAt");
+CREATE INDEX "Image_userId_businessDomain_type_idx" ON "Image"("userId", "businessDomain", "type");
+CREATE INDEX "SelectionItem_userId_businessDomain_updatedAt_idx" ON "SelectionItem"("userId", "businessDomain", "updatedAt");

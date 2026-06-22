@@ -1,6 +1,6 @@
 import { Controller, Post, Body } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { IsString, IsNotEmpty, IsOptional, MaxLength, MinLength } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, MaxLength, MinLength, IsIn } from 'class-validator';
 import { AuthService } from './auth.service';
 
 class LoginDto {
@@ -41,6 +41,10 @@ class RegisterDto {
   @IsString()
   @MaxLength(40)
   nickname?: string;
+
+  @IsOptional()
+  @IsIn(['fashion', 'jewelry'])
+  businessDomain?: 'fashion' | 'jewelry';
 }
 
 @Controller('auth')
@@ -62,6 +66,6 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('register')
   async register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto.account, dto.password, dto.nickname);
+    return this.authService.register(dto.account, dto.password, dto.nickname, dto.businessDomain || 'fashion');
   }
 }

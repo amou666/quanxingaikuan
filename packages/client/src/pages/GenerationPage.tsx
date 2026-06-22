@@ -40,9 +40,6 @@ import type {
 } from '../features/generation/types';
 import { buildGenerationOptions } from '../features/generation/buildGenerationOptions';
 import {
-  bossPlanItems,
-} from '../features/generation/salesKit';
-import {
   formatPantoneColor as formatPantoneColorBase,
   getColorHex as getColorHexBase,
   getSmartFallbackColors as getSmartFallbackColorsBase,
@@ -152,6 +149,21 @@ const isRequestTimeout = (err: any) =>
   err?.code === 'ECONNABORTED' ||
   String(err?.message || '').toLowerCase().includes('timeout') ||
   String(err?.message || '').includes('超时');
+
+const isSecondaryImageCompatibleWithFeature = (
+  feature: string,
+  image: ImageAsset | null | undefined,
+  addManualType?: string,
+  patternSource?: string,
+) => {
+  if (!image) return true;
+  if (feature === 'try_on') return image.role === 'model_reference';
+  if (feature === 'fusion') return image.role !== 'model_reference';
+  if (feature === 'add_element' && addManualType === 'pattern' && patternSource === 'upload') {
+    return image.role !== 'model_reference';
+  }
+  return false;
+};
 
 const DEFAULT_POSITION_KEY = 'auto';
 const DEFAULT_PATTERN_FUSION_KEY = 'auto';
@@ -722,8 +734,16 @@ export default function GenerationPage() {
       setReferenceImage(cached.referenceImage);
       setPreview(`/uploads/${cached.referenceImage.filePath}`);
       setCurrentReferenceImageId(cached.referenceImage.id);
-      setSecondaryImage(cached.secondaryImage || null);
-      setSecPreview(cached.secondaryImage?.filePath ? `/uploads/${cached.secondaryImage.filePath}` : null);
+      const cachedSecondaryImage = isSecondaryImageCompatibleWithFeature(
+        feature,
+        cached.secondaryImage,
+        cached.addManualType,
+        cached.patternSource,
+      )
+        ? cached.secondaryImage || null
+        : null;
+      setSecondaryImage(cachedSecondaryImage);
+      setSecPreview(cachedSecondaryImage?.filePath ? `/uploads/${cachedSecondaryImage.filePath}` : null);
       setAnalysis(cached.analysis || null);
       setGenderGroup(cached.genderGroup || '');
       setCategory(cached.category || '');
@@ -775,17 +795,18 @@ export default function GenerationPage() {
       setTryOnRealismDetails(cached.tryOnRealismDetails || '皮肤带自然纹理和轻微毛孔，发际线有少量碎发，表情松弛自然，避免塑料感和过度磨皮。');
       setSelectedColorFamily(cached.selectedColorFamily || '');
       setCustomTargetColor(cached.customTargetColor || '');
-      // task 状态从 cache 恢复时按 feature 写入 map
+      const cachedTasks = cached.perFeatureTasks && typeof cached.perFeatureTasks === 'object'
+        ? cached.perFeatureTasks
+        : {};
       if (cached.taskId) {
-        setPerFeatureTasks((prev) => ({
-          ...prev,
-          [cached.taskFeature || cached.taskResult?.feature || feature]: {
-            taskId: cached.taskId ?? null,
-            taskStatus: cached.taskStatus || '',
-            taskResult: cached.taskResult || null,
-          },
-        }));
+        const taskFeature = cached.taskFeature || cached.taskResult?.feature || feature;
+        cachedTasks[taskFeature] = {
+          taskId: cached.taskId ?? null,
+          taskStatus: cached.taskStatus || '',
+          taskResult: cached.taskResult || null,
+        };
       }
+      setPerFeatureTasks(cachedTasks);
       // history is now managed by GenerationHistoryContext (sessionStorage)
       setAiAnalysisResults(cached.aiAnalysisResults || []);
       setSelectedVariants(cached.selectedVariants || []);
@@ -799,7 +820,7 @@ export default function GenerationPage() {
       sessionStorage.removeItem(legacyCacheKey);
       resetGenerationWorkspace();
     }
-  }, [activeStyleId, currentReferenceImageId, preselectImageId, resetGenerationWorkspace, setCurrentReferenceImageId, user?.id]);
+  }, [activeStyleId, currentReferenceImageId, feature, preselectImageId, resetGenerationWorkspace, setCurrentReferenceImageId, user?.id]);
 
   // 注：preselect 加载由 useGenerationReferenceImage 内部 useEffect 处理（去重 + 错误 toast）
 
@@ -877,6 +898,7 @@ export default function GenerationPage() {
       taskFeature: feature,
       taskStatus,
       taskResult,
+      perFeatureTasks,
       aiAnalysisResults,
       selectedVariants,
       selectedStyles,
@@ -1041,6 +1063,15 @@ export default function GenerationPage() {
     if (!analysis?.stylingElements?.length || tryOnStylingElements.length > 0) return;
     setTryOnStylingElements(analysis.stylingElements.slice(0, 6));
   }, [analysis?.stylingElements, tryOnStylingElements.length]);
+
+  useEffect(() => {
+    if (!secondaryImage) return;
+    if (isSecondaryImageCompatibleWithFeature(feature, secondaryImage, addManualType, patternSource)) return;
+    clearSecondary();
+    if (feature === 'fusion' && secondaryImage.role === 'model_reference') {
+      toast.warn('已清除上一功能选中的模特图；两款融合的图 B 需要选择服装图。');
+    }
+  }, [addManualType, clearSecondary, feature, patternSource, secondaryImage, toast]);
 
   useEffect(() => {
     let mounted = true;
@@ -2584,12 +2615,41 @@ return (
           {feature === 'fusion' && (
             <div className="card">
               <h3 className="font-semibold text-gray-900 mb-3">第二张参考图（图 B）</h3>
+              <input
+                ref={secFileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleFileSelect(f, true);
+                  e.currentTarget.value = '';
+                }}
+              />
               {secPreview ? (
-                <div className="relative">
+                <div className="space-y-3">
                   <div className="aspect-[4/3] rounded-lg overflow-hidden bg-gray-100">
                     <img src={secPreview} alt="第二张图" className="w-full h-full object-contain" />
                   </div>
-
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => secFileRef.current?.click()}
+                      disabled={secUploading}
+                      className="btn btn-secondary"
+                    >
+                      {secUploading ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+                      更换图片
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearSecondary}
+                      disabled={secUploading}
+                      className="btn btn-secondary"
+                    >
+                      清除
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div
@@ -2601,16 +2661,6 @@ return (
                   <ImageIcon size={24} className="mx-auto text-gray-400 mb-1" />
                   <p className="text-sm text-gray-500">上传第二款，提取可融合的结构、元素和风格</p>
                   <p className="text-xs text-gray-400 mt-1">支持 JPG、PNG、WEBP（最大 10MB）</p>
-                  <input
-                    ref={secFileRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleFileSelect(f, true);
-                    }}
-                  />
                 </div>
               )}
             </div>
@@ -3298,10 +3348,8 @@ return (
             silhouette={silhouette}
             autoReshapeIntent={autoReshapeIntent}
             selectedElementLabels={selectedElementLabels}
-            bossPlanItems={bossPlanItems}
             variantLabels={selectedVariantLabels}
             canExtractSingle={canExtractSingleFromResult}
-            showBossDecision={!isTryOn}
             emptyPrompt="开始生成"
             onPreview={setPreviewImage}
             onDownload={() => handleDownload()}

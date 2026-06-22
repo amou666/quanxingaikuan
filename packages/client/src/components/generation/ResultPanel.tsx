@@ -3,24 +3,15 @@ import {
   Download,
   Image as ImageIcon,
   Loader2,
-  Megaphone,
   RotateCcw,
   Scissors,
-  TrendingUp,
   XCircle,
 } from 'lucide-react';
 import type { AnalysisResult } from '@fashionai/shared';
 import { getFriendlyError } from '../../utils/appErrors';
-import { uploadUrl } from '../../utils/imageUrl';
-import { buildBossDecisionKit } from '../../features/generation/bossDecisionKit';
+import { imageAssetUrl, uploadUrl } from '../../utils/imageUrl';
 
 type FusionRatio = { a: number; b: number };
-type BossPlanItem = {
-  name: string;
-  channel: string;
-  difficulty: string;
-  priority: string;
-};
 
 type ResultPanelProps = {
   isGenerating: boolean;
@@ -53,10 +44,8 @@ type ResultPanelProps = {
   silhouette: string;
   autoReshapeIntent: string;
   selectedElementLabels: string[];
-  bossPlanItems: BossPlanItem[];
   variantLabels?: string[];
   canExtractSingle?: boolean;
-  showBossDecision?: boolean;
   emptyPrompt: string;
   onPreview: (src: string) => void;
   onDownload: () => void;
@@ -97,10 +86,8 @@ export default function ResultPanel({
   silhouette,
   autoReshapeIntent,
   selectedElementLabels,
-  bossPlanItems,
   variantLabels = [],
   canExtractSingle = true,
-  showBossDecision = true,
   emptyPrompt,
   onPreview,
   onDownload,
@@ -120,19 +107,6 @@ export default function ResultPanel({
     selectedSeriesHookTypeLabel,
     selectedSeriesAssortmentLabel,
   ].filter((label) => label && label !== '不指定');
-  const bossKit = buildBossDecisionKit({
-    feature: taskResult?.feature || '',
-    categoryLabel: getCategoryLabel(category || analysis?.category || 'top'),
-    material,
-    requirements,
-    analysis,
-    isRecolor,
-    isFusion,
-    isSeries,
-    isAutoReshape,
-    selectedElementLabels,
-    targetColorSummary,
-  });
 
   return (
     <div className="lg:sticky lg:top-4 space-y-4">
@@ -168,10 +142,10 @@ export default function ResultPanel({
           </div>
           <div
             className="aspect-[3/4] rounded-lg overflow-hidden bg-gray-100 cursor-pointer hover:opacity-95 transition-opacity"
-            onClick={() => onPreview(uploadUrl(taskResult.resultImage.filePath))}
+            onClick={() => onPreview(imageAssetUrl(taskResult.resultImage, 'preview'))}
           >
             <img
-              src={uploadUrl(taskResult.resultImage.filePath)}
+              src={imageAssetUrl(taskResult.resultImage, 'preview')}
               alt="生成结果"
               loading="eager"
               decoding="async"
@@ -229,75 +203,6 @@ export default function ResultPanel({
               </>
             )}
           </div>
-
-          {isSeries && (
-            <div className="mt-3 rounded-lg border border-amber-100 bg-amber-50/60 p-3">
-              <div className="mb-2 text-sm font-semibold text-amber-900">爆款方案判断</div>
-              <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                {bossPlanItems.map((item) => (
-                  <div key={item.name} className="rounded bg-white/80 p-2 text-amber-800">
-                    <div className="font-semibold">{item.name}</div>
-                    <div>渠道：{item.channel}</div>
-                    <div>生产难度：{item.difficulty}</div>
-                    <div>建议：{item.priority}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {showBossDecision && (
-            <>
-              <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-white p-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <TrendingUp size={16} className="text-blue-500" />
-                  老板快判
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {bossKit.scores.map((item) => (
-                    <div key={item.label} className="rounded-lg bg-slate-50 p-2 text-center">
-                      <div className="text-[11px] text-slate-500">{item.label}</div>
-                      <div className="mt-1 text-lg font-bold text-slate-950">{item.value}</div>
-                    </div>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-lg bg-amber-50 px-2.5 py-2 text-amber-800">
-                    成本风险：<span className="font-semibold">{bossKit.costRisk}</span>
-                  </div>
-                  <div className="rounded-lg bg-emerald-50 px-2.5 py-2 text-emerald-800">
-                    打样建议：<span className="font-semibold">{bossKit.sampleDifficulty}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <Megaphone size={16} className="text-amber-500" />
-                  卖点话术
-                </div>
-                <div className="rounded-lg bg-white p-2 text-sm font-semibold text-slate-900">{bossKit.title}</div>
-                <div className="space-y-1 text-xs text-slate-600">
-                  {bossKit.sellingPoints.map((point, index) => (
-                    <div key={point}>{index + 1}. {point}</div>
-                  ))}
-                </div>
-                <div className="rounded-lg bg-white p-2 text-xs leading-relaxed text-slate-600">
-                  {bossKit.liveScripts[0]}
-                </div>
-                <div className="text-xs text-slate-500">适合人群/渠道：{bossKit.audience}</div>
-              </div>
-
-              <div className="mt-3 rounded-xl border border-rose-100 bg-rose-50/60 p-3">
-                <div className="mb-2 text-sm font-semibold text-rose-900">打样风险提醒</div>
-                <div className="space-y-1 text-xs text-rose-800">
-                  {bossKit.risks.map((risk) => (
-                    <div key={risk}>· {risk}</div>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
 
           <div className="mt-3 space-y-2">
             {canExtractSingle && (

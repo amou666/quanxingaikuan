@@ -10,6 +10,7 @@ import {
   ScoreResult,
 } from '../components/selection/SelectionAnalysisBlocks';
 import { getBossVerdict, VERDICT_CLASS } from '../utils/bossVerdict';
+import { imageAssetUrl } from '../utils/imageUrl';
 
 const STATUS_LABELS: Record<string, string> = {
   candidate: '待判断',
@@ -69,7 +70,7 @@ export default function SelectionSharePage() {
     );
   }
 
-  const imageUrl = item.image?.filePath ? `/uploads/${item.image.filePath}` : '';
+  const imageUrl = imageAssetUrl(item.image, 'preview');
   const competitorResult = item.competitorAnalyses?.[0]?.result;
   const verdict = getBossVerdict(item);
   const sellingPoints = Array.isArray(item.listingContent?.sellingPoints)

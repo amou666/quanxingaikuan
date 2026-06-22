@@ -8,6 +8,7 @@ export interface AuthenticatedUser {
   username?: string | null;
   nickname?: string | null;
   role?: string | null;
+  businessDomain?: 'fashion' | 'jewelry';
   status?: string;
   pointsBalance?: number;
   frozenPoints?: number;

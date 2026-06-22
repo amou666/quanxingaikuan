@@ -15,6 +15,7 @@ model User {
   username      String?  @unique
   passwordHash  String?
   role          String   @default("user")
+  businessDomain String   @default("fashion")
   nickname      String?
   status        String   @default("active")
   pointsBalance Int      @default(30)
@@ -34,6 +35,7 @@ model User {
   @@index([phone])
   @@index([username])
   @@index([role])
+  @@index([businessDomain])
 }
 
 model UserProviderCredential {
@@ -56,6 +58,7 @@ model UserProviderCredential {
 model StyleProject {
   id           String   @id @default(cuid())
   userId       Int
+  businessDomain String @default("fashion")
   name         String
   folderPath   String?
   coverImageId String?
@@ -79,7 +82,7 @@ model StyleProject {
   coverImage Image?           @relation("ProjectCoverImage", fields: [coverImageId], references: [id], onDelete: SetNull)
   rootImage  Image?           @relation("ProjectRootImage", fields: [rootImageId], references: [id], onDelete: SetNull)
 
-  @@index([userId, updatedAt])
+  @@index([userId, businessDomain, updatedAt])
 }
 
 // ============ Points Transaction ============
@@ -106,6 +109,7 @@ model PointsTransaction {
 model GenerationTask {
   id               String   @id @default(cuid())
   userId           Int
+  businessDomain   String   @default("fashion")
   feature          String
   category         String
   material         String?
@@ -136,7 +140,7 @@ model GenerationTask {
   secondaryImage Image?        @relation("SecondaryImage", fields: [secondaryImageId], references: [id])
   resultImage    Image?        @relation("ResultImage", fields: [resultImageId], references: [id])
 
-  @@index([userId, createdAt])
+  @@index([userId, businessDomain, createdAt])
   @@index([styleProjectId])
   @@index([status])
   @@index([feature])
@@ -147,6 +151,7 @@ model GenerationTask {
 model Image {
   id             String   @id @default(cuid())
   userId         Int
+  businessDomain String   @default("fashion")
   type           String
   originalName   String?
   filePath       String
@@ -172,7 +177,7 @@ model Image {
   selectionItems   SelectionItem[]
   competitorAnalyses CompetitorAnalysis[] @relation("CompetitorImage")
 
-  @@index([userId, type])
+  @@index([userId, businessDomain, type])
   @@index([styleProjectId, createdAt])
 }
 
@@ -181,6 +186,7 @@ model Image {
 model SelectionItem {
   id             String   @id @default(cuid())
   userId         Int
+  businessDomain String   @default("fashion")
   imageId        String
   styleProjectId String?
   sourceTaskId   String?
@@ -203,7 +209,7 @@ model SelectionItem {
   sampleTasks SampleTask[]
 
   @@unique([userId, imageId])
-  @@index([userId, updatedAt])
+  @@index([userId, businessDomain, updatedAt])
   @@index([styleProjectId, updatedAt])
   @@index([status])
   @@index([shareToken])

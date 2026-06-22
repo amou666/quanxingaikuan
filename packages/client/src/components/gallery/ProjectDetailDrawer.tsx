@@ -13,9 +13,9 @@ import {
 import type { ProjectMeta } from './types';
 import ImageTile from './ImageTile';
 import Pagination from '../common/Pagination';
-import { listStyleProjectImages, unwrapApiData } from '../../api/client';
+import { listStyleProjectImages, listTasks, unwrapApiData } from '../../api/client';
 import { canExtractSingleFromFeature } from '../../utils/extractableFeature';
-import { imageAssetUrl, uploadUrl } from '../../utils/imageUrl';
+import { imageAssetUrl } from '../../utils/imageUrl';
 
 export const PROJECT_SEASONS = ['春夏', '秋冬', '四季'];
 export const PROJECT_STATUSES = ['待选款', '推荐打样', '已打样', '已上架', '已淘汰'];
@@ -55,6 +55,7 @@ interface ProjectDetailDrawerProps {
   onUpscaleImage: (image: ImageAsset) => void;
   addingSelectionImageId?: string | null;
   upscalingImageId?: string | null;
+  refreshToken?: number;
   onEnterWorkbench: (taskId: string) => void;
 }
 
@@ -83,6 +84,7 @@ export default function ProjectDetailDrawer({
   onUpscaleImage,
   addingSelectionImageId,
   upscalingImageId,
+  refreshToken = 0,
   onEnterWorkbench,
 }: ProjectDetailDrawerProps) {
   const [taskPage, setTaskPage] = useState(1);
@@ -93,13 +95,13 @@ export default function ProjectDetailDrawer({
   const [imageTotal, setImageTotal] = useState(0);
   const [roleCounts, setRoleCounts] = useState<Record<string, number>>({});
   const [imagesLoading, setImagesLoading] = useState(false);
-  const tasks = useMemo(() => project?.tasks || [], [project?.tasks]);
-  const totalTaskPages = Math.max(1, Math.ceil(tasks.length / TASK_PAGE_SIZE));
+  const [projectTasks, setProjectTasks] = useState<any[]>([]);
+  const [taskTotal, setTaskTotal] = useState(0);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const tasks = projectTasks;
+  const totalTaskPages = Math.max(1, Math.ceil(taskTotal / TASK_PAGE_SIZE));
   const currentTaskPage = Math.min(taskPage, totalTaskPages);
-  const pagedTasks = useMemo(
-    () => tasks.slice((currentTaskPage - 1) * TASK_PAGE_SIZE, currentTaskPage * TASK_PAGE_SIZE),
-    [currentTaskPage, tasks],
-  );
+  const pagedTasks = tasks;
 
   useEffect(() => {
     setTaskPage(1);
@@ -109,6 +111,8 @@ export default function ProjectDetailDrawer({
     setPagedProjectImages(project?.images || []);
     setImageTotal(project?._count?.images || project?.images?.length || 0);
     setRoleCounts({});
+    setProjectTasks(project?.tasks || []);
+    setTaskTotal(project?._count?.tasks || project?.tasks?.length || 0);
   }, [project?.id]);
 
   useEffect(() => {
@@ -143,13 +147,51 @@ export default function ProjectDetailDrawer({
     return () => {
       cancelled = true;
     };
-  }, [activeImageRole, imagePage, open, project?.id]);
+  }, [activeImageRole, imagePage, open, project?.id, refreshToken]);
+
+  useEffect(() => {
+    if (!open || !project?.id) return;
+    let cancelled = false;
+    setTasksLoading(true);
+    listTasks({
+      styleProjectId: project.id,
+      page: taskPage,
+      pageSize: TASK_PAGE_SIZE,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const data = unwrapApiData<{ items: any[]; total: number; page?: number }>(res);
+        setProjectTasks(data?.items || []);
+        setTaskTotal(data?.total || 0);
+        const totalPages = Math.max(1, Math.ceil((data?.total || 0) / TASK_PAGE_SIZE));
+        if ((data?.page || taskPage) > totalPages) {
+          setTaskPage(totalPages);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setProjectTasks(project.tasks || []);
+        setTaskTotal(project?._count?.tasks || project.tasks?.length || 0);
+      })
+      .finally(() => {
+        if (!cancelled) setTasksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, project?.id, taskPage]);
 
   if (!open || !project) return null;
 
   // 按角色分组
+  const seedImages = [
+    project.rootImage,
+    project.coverImage,
+    ...(project.images || []),
+  ].filter(Boolean) as ImageAsset[];
+
   const groupedImages: Record<string, ImageAsset[]> = {};
-  for (const image of project.images || []) {
+  for (const image of seedImages) {
     const key = image.role || (image.type === 'generated' ? 'generated_canvas' : 'reference');
     groupedImages[key] = groupedImages[key] || [];
     groupedImages[key].push(image);
@@ -168,6 +210,8 @@ export default function ProjectDetailDrawer({
   const currentImagePage = Math.min(imagePage, totalImagePages);
   const pagedImages = visibleImages;
   const primaryImage =
+    project.rootImage ||
+    project.coverImage ||
     groupedImages.selected_style?.[0] ||
     groupedImages.reference?.[0] ||
     groupedImages.generated_canvas?.[0] ||
@@ -179,13 +223,13 @@ export default function ProjectDetailDrawer({
   ].filter((image, index, arr) => arr.findIndex((item) => item.id === image.id) === index);
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] animate-overlay-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[9999] bg-black/50" onClick={onClose}>
       <div
-        className="animate-slide-in-right ml-auto flex h-full w-full max-w-6xl flex-col bg-white shadow-2xl"
+        className="ml-auto flex h-full w-full max-w-6xl flex-col bg-white shadow-sm"
         onClick={(event) => event.stopPropagation()}
       >
         {/* 顶栏 */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/70 bg-white/75 px-4 py-3 backdrop-blur-xl">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -230,7 +274,7 @@ export default function ProjectDetailDrawer({
                 </div>
               )}
               <div className="text-xs text-slate-500">
-                {(project._count?.images || imageTotal || project.images?.length || 0)} 张图片 / {(project.tasks?.length || 0)} 条出图记录
+                {(project._count?.images || imageTotal || project.images?.length || 0)} 张图片 / {(project._count?.tasks || taskTotal || project.tasks?.length || 0)} 条出图记录
               </div>
             </div>
           </div>
@@ -342,7 +386,7 @@ export default function ProjectDetailDrawer({
                         activeImageRole === role ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-white'
                       }`}
                     >
-                      {IMAGE_ROLE_LABELS[role] || '其他图片'} {groupedImages[role]?.length || 0}
+                      {IMAGE_ROLE_LABELS[role] || '其他图片'} {roleCounts[role] ?? groupedImages[role]?.length ?? 0}
                     </button>
                   ))}
                 </div>
@@ -353,7 +397,7 @@ export default function ProjectDetailDrawer({
                         const role = image.role || (image.type === 'generated' ? 'generated_canvas' : 'reference');
                         const linkedTask =
                           role === 'generated_canvas'
-                            ? project.tasks?.find((t) => t.resultImageId === image.id)
+                            ? projectTasks.find((t) => t.resultImageId === image.id)
                             : null;
                         return (
                           <div key={image.id} className="group relative">
@@ -362,7 +406,7 @@ export default function ProjectDetailDrawer({
                                 <button
                                   type="button"
                                   onClick={(e) => onDeleteImage(image.id, e)}
-                                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm backdrop-blur transition-colors hover:bg-rose-500 hover:text-white"
+                                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-slate-600 shadow-sm transition-colors hover:bg-rose-500 hover:text-white"
                                   title="删除图片"
                                 >
                                   <Trash2 size={14} />
@@ -379,7 +423,7 @@ export default function ProjectDetailDrawer({
                                     操作
                                   </button>
                                   {openActionImageId === image.id && (
-                                    <div className="absolute right-0 top-9 z-30 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xl">
+                                    <div className="absolute right-0 top-9 z-30 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-sm">
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -547,7 +591,12 @@ export default function ProjectDetailDrawer({
 
               <div className="rounded-2xl border border-slate-200/60 bg-white p-5 shadow-sm">
                 <h3 className="mb-3 font-semibold text-slate-950">生成记录</h3>
-                {tasks.length ? (
+                {tasksLoading ? (
+                  <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-100 p-6 text-sm text-slate-400">
+                    <Loader2 size={16} className="animate-spin" />
+                    正在加载记录...
+                  </div>
+                ) : tasks.length ? (
                   <div className="space-y-2">
                     {pagedTasks.map((task) => {
                       const options = getTaskGenerationOptions(task);
@@ -555,7 +604,7 @@ export default function ProjectDetailDrawer({
                       const targetColorText = formatTargetColors(targetColors, task.requirements);
                       const recolorVersionCount = targetColors.length || (targetColorText ? 4 : 0);
                       const originalColor = getTaskOriginalColor(task);
-                      const imagePath = task.resultImage?.filePath || task.referenceImage?.filePath || '';
+                      const taskImage = task.resultImage || task.referenceImage;
                       const isRecolor = task.feature === 'recolor';
 
                       return (
@@ -563,12 +612,12 @@ export default function ProjectDetailDrawer({
                           key={task.id}
                           type="button"
                           onClick={() => onEnterWorkbench(task.id)}
-                          className="flex w-full gap-3 rounded-xl border border-slate-200/70 bg-white/65 p-3 text-left text-sm transition hover:border-blue-200 hover:bg-white hover:shadow-sm"
+                          className="flex w-full gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left text-sm transition-colors hover:border-blue-200"
                         >
                           <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100">
-                            {imagePath ? (
+                            {taskImage ? (
                               <img
-                                src={uploadUrl(imagePath)}
+                                src={imageAssetUrl(taskImage, 'thumb')}
                                 alt="生成结果缩略图"
                                 className="h-full w-full object-cover"
                                 loading="lazy"
@@ -605,11 +654,11 @@ export default function ProjectDetailDrawer({
                         </button>
                       );
                     })}
-                    {tasks.length > TASK_PAGE_SIZE && (
+                    {taskTotal > TASK_PAGE_SIZE && (
                       <Pagination
                         page={currentTaskPage}
                         totalPages={totalTaskPages}
-                        total={tasks.length}
+                        total={taskTotal}
                         pageSize={TASK_PAGE_SIZE}
                         onPageChange={setTaskPage}
                         totalLabel="条记录"

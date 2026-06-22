@@ -84,8 +84,8 @@ export function unwrapApiData<T = unknown>(res: unknown): T {
 // Auth
 export const login = (account: string, password: string) =>
   api.post('/auth/login', { account, password });
-export const register = (account: string, password: string, nickname?: string) =>
-  api.post('/auth/register', { account, password, nickname });
+export const register = (account: string, password: string, nickname?: string, businessDomain: 'fashion' | 'jewelry' = 'fashion') =>
+  api.post('/auth/register', { account, password, nickname, businessDomain });
 export const getMyProviderKeys = () => api.get('/users/me/provider-keys');
 export const setMyProviderKey = (provider: string, apiKey: string) =>
   api.put(`/users/me/provider-keys/${provider}`, { apiKey });
@@ -101,12 +101,13 @@ export const getFeaturePricing = () => api.get('/feature-pricing');
 // Images
 export const uploadImage = (
   file: File,
-  options?: { styleProjectId?: string; role?: string; createProject?: boolean },
+  options?: { styleProjectId?: string; role?: string; createProject?: boolean; sourceTaskId?: string },
 ) => {
   const formData = new FormData();
   formData.append('file', file);
   if (options?.styleProjectId) formData.append('styleProjectId', options.styleProjectId);
   if (options?.role) formData.append('role', options.role);
+  if (options?.sourceTaskId) formData.append('sourceTaskId', options.sourceTaskId);
   if (options?.createProject !== undefined) {
     formData.append('createProject', String(options.createProject));
   }
@@ -182,7 +183,7 @@ export interface CreateGenerationTaskPayload {
 // 失败时由用户点击“去任务中心查看”兜底（usePolling 同样在超时后保留 taskId）。
 export const createTask = (data: CreateGenerationTaskPayload) =>
   api.post('/generation/tasks', data, { timeout: 120000 });
-export const listTasks = (params?: { status?: string; page?: number; pageSize?: number }) =>
+export const listTasks = (params?: { status?: string; page?: number; pageSize?: number; styleProjectId?: string }) =>
   api.get('/generation/tasks', { params });
 export const getTask = (id: string) => api.get(`/generation/tasks/${id}`);
 export const refundTask = (id: string) => api.post(`/generation/tasks/${id}/refund`);

@@ -1,10 +1,13 @@
 import { createPortal } from 'react-dom';
-import { X, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { Download, ExternalLink, X, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { useState, useRef, useCallback, useEffect } from 'react';
 
 interface ImagePreviewPortalProps {
   open: boolean;
   src: string;
+  originalSrc?: string;
+  downloadSrc?: string;
+  downloadName?: string;
   alt?: string;
   onClose: () => void;
 }
@@ -14,7 +17,15 @@ const MAX_SCALE = 5;
 const SCALE_STEP = 0.25;
 const WHEEL_STEP = 0.1;
 
-export default function ImagePreviewPortal({ open, src, alt = '图片预览', onClose }: ImagePreviewPortalProps) {
+export default function ImagePreviewPortal({
+  open,
+  src,
+  originalSrc,
+  downloadSrc,
+  downloadName,
+  alt = '图片预览',
+  onClose,
+}: ImagePreviewPortalProps) {
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -42,6 +53,8 @@ export default function ImagePreviewPortal({ open, src, alt = '图片预览', on
   const zoomOut = useCallback(() => setScale(s => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2))), []);
   // 重置
   const zoomReset = useCallback(() => { setScale(1); setPos({ x: 0, y: 0 }); }, []);
+  const fullSrc = originalSrc || src;
+  const fileSrc = downloadSrc || originalSrc || src;
 
   // 滚轮缩放
   const handleWheel = useCallback((e: WheelEvent) => {
@@ -102,7 +115,7 @@ export default function ImagePreviewPortal({ open, src, alt = '图片预览', on
   return createPortal(
     <div
       ref={containerRef}
-      className="fixed inset-0 z-[9999] flex flex-col bg-black/60 backdrop-blur-sm animate-overlay-in select-none"
+      className="fixed inset-0 z-[9999] flex flex-col bg-black/60 select-none"
       onClick={handleClose}
     >
       {/* 顶部工具栏 */}
@@ -111,6 +124,30 @@ export default function ImagePreviewPortal({ open, src, alt = '图片预览', on
           {Math.round(scale * 100)}%
         </span>
         <div className="flex items-center gap-1">
+          {originalSrc && originalSrc !== src && (
+            <a
+              href={originalSrc}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-medium text-white/80 transition hover:bg-white/25 hover:text-white"
+              title="查看原图"
+            >
+              <ExternalLink size={16} />
+              原图
+            </a>
+          )}
+          {fileSrc && (
+            <a
+              href={fileSrc}
+              download={downloadName || true}
+              onClick={(e) => e.stopPropagation()}
+              className="rounded-lg bg-white/15 p-2 text-white/80 transition hover:bg-white/25 hover:text-white"
+              title="下载原图"
+            >
+              <Download size={18} />
+            </a>
+          )}
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); zoomOut(); }}
@@ -158,7 +195,7 @@ export default function ImagePreviewPortal({ open, src, alt = '图片预览', on
           style={{
             transform: `scale(${scale}) translate(${pos.x / scale}px, ${pos.y / scale}px)`,
             cursor: cursorStyle,
-            transition: dragging ? 'none' : 'transform 0.15s ease-out',
+            transition: dragging ? 'none' : 'transform 0.08s linear',
           }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -169,14 +206,15 @@ export default function ImagePreviewPortal({ open, src, alt = '图片预览', on
             src={src}
             alt={alt}
             draggable={false}
-            className="max-h-[calc(100vh-120px)] max-w-full object-contain animate-zoom-in-bounce"
+            decoding="async"
+            className="max-h-[calc(100vh-120px)] max-w-full object-contain"
           />
         </div>
       </div>
 
       {/* 底部提示 */}
       <div className="pb-3 text-center text-xs text-white/40">
-        滚轮缩放 · 双击切换 · 放大后拖拽平移
+        滚轮缩放 · 双击切换 · 放大后拖拽平移{fullSrc !== src ? ' · 顶部可查看原图' : ''}
       </div>
     </div>,
     document.body,

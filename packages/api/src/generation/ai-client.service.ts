@@ -354,8 +354,28 @@ export class AiClientService {
     return config.provider;
   }
 
-  async analyzeImage(imageDataUrl: string, userId?: number): Promise<any> {
-    const systemPrompt = `You are a professional fashion analyst. Analyze the clothing image and return a JSON object with the following structure. Return ONLY valid JSON, no markdown or extra text:
+  async analyzeImage(imageDataUrl: string, userId?: number, businessDomain: 'fashion' | 'jewelry' | string = 'fashion'): Promise<any> {
+    const isJewelry = businessDomain === 'jewelry';
+    const systemPrompt = isJewelry
+      ? `You are a professional jewelry product analyst. Analyze the jewelry image and return a JSON object with the following structure. Return ONLY valid JSON, no markdown or extra text:
+{
+  "category": "ring|necklace|earring|bracelet|brooch|hair_accessory|set|other",
+  "silhouette": "description of the jewelry shape and structure",
+  "color": "main metal color and gemstone colors",
+  "material": "metal, gemstone, pearl, enamel, setting or craft description",
+  "style": "style description",
+  "elements": ["jewelry detail 1", "jewelry detail 2"],
+  "modifiableParts": ["part that can be modified 1", "part 2"],
+  "recommendedElements": ["recommended add-on jewelry element 1", "element 2"],
+  "stylingElements": ["display or wearing context 1", "context 2", "context 3"],
+  "modelSuggestions": ["local model close-up suggestion 1", "suggestion 2"],
+  "sceneSuggestions": ["jewelry photoshoot scene 1", "scene 2", "scene 3"],
+  "recommendedColors": ["metal/gem color option 1", "option 2", "option 3", "option 4"],
+  "summary": "one sentence overall jewelry description"
+}
+
+Do not describe clothing-specific parts such as collar, sleeve, hem, fabric, garment, or outfit unless they physically appear as background noise. Focus on jewelry category, shape, metal tone, gemstones, setting, chain/link structure, surface finish, craft and commercial display potential.`
+      : `You are a professional fashion analyst. Analyze the clothing image and return a JSON object with the following structure. Return ONLY valid JSON, no markdown or extra text:
 {
   "category": "top|bottom|dress|set|outerwear|jumpsuit|underwear|accessory",
   "silhouette": "description of the silhouette/shape",
@@ -403,7 +423,9 @@ For recommendedColors, choose exactly 4 garment recolor options that suit the cl
                 content: [
                   {
                     type: 'text',
-                    text: 'Analyze garment. Return JSON: {"category":"top|bottom|dress|set|outerwear|jumpsuit|underwear|accessory","silhouette":"","color":"","material":"","style":"","elements":[],"modifiableParts":[],"recommendedElements":[],"stylingElements":["搭配元素1","搭配元素2","搭配元素3"],"modelSuggestions":["具体模特建议1","具体模特建议2"],"sceneSuggestions":["上身场景1","上身场景2","上身场景3"],"recommendedColors":["中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX"],"summary":""}. Use lower-case category. Return JSON only.',
+                    text: isJewelry
+                      ? 'Analyze jewelry. Return JSON: {"category":"ring|necklace|earring|bracelet|brooch|hair_accessory|set|other","silhouette":"","color":"","material":"","style":"","elements":[],"modifiableParts":[],"recommendedElements":[],"stylingElements":["展示/佩戴建议1","展示/佩戴建议2","展示/佩戴建议3"],"modelSuggestions":["局部佩戴建议1","局部佩戴建议2"],"sceneSuggestions":["首饰实拍场景1","首饰实拍场景2","首饰实拍场景3"],"recommendedColors":["金属/宝石颜色1","金属/宝石颜色2","金属/宝石颜色3","金属/宝石颜色4"],"summary":""}. Return JSON only. Do not use clothing terms.'
+                      : 'Analyze garment. Return JSON: {"category":"top|bottom|dress|set|outerwear|jumpsuit|underwear|accessory","silhouette":"","color":"","material":"","style":"","elements":[],"modifiableParts":[],"recommendedElements":[],"stylingElements":["搭配元素1","搭配元素2","搭配元素3"],"modelSuggestions":["具体模特建议1","具体模特建议2"],"sceneSuggestions":["上身场景1","上身场景2","上身场景3"],"recommendedColors":["中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX","中文名 / PANTONE xx-xxxx TCX"],"summary":""}. Use lower-case category. Return JSON only.',
                   },
                   { type: 'image_url', image_url: { url: imageDataUrl } },
                 ],
@@ -439,7 +461,7 @@ For recommendedColors, choose exactly 4 garment recolor options that suit the cl
             {
               role: 'user',
               content: [
-                { type: 'text', text: 'Analyze this clothing image and return structured JSON.' },
+                { type: 'text', text: isJewelry ? 'Analyze this jewelry image and return structured JSON.' : 'Analyze this clothing image and return structured JSON.' },
                 { type: 'image_url', image_url: { url: imageDataUrl } },
               ],
             },
@@ -818,6 +840,12 @@ Return this JSON structure in Simplified Chinese:
     this.assertApiKey(runtimeConfig, 'Chat-based image generation');
     const imageContent = [
       {
+        type: 'text',
+        text: secondaryImageBase64
+          ? 'Reference Image A / first attached image:'
+          : 'Reference image:',
+      },
+      {
         type: 'image_url',
         image_url: { url: this.imageDataUrlFromBase64(referenceImageBase64) },
       },
@@ -825,13 +853,17 @@ Return this JSON structure in Simplified Chinese:
 
     if (secondaryImageBase64) {
       imageContent.push({
+        type: 'text',
+        text: 'Reference Image B / second attached image:',
+      });
+      imageContent.push({
         type: 'image_url',
         image_url: { url: this.imageDataUrlFromBase64(secondaryImageBase64) },
       });
     }
 
     const ratioInstruction = outputOptions?.aspectRatio
-      ? `\n\nOutput canvas requirement: generate the final image as ${outputOptions.aspectRatio} (${outputOptions.size || 'wide canvas'}). Preserve this aspect ratio exactly.`
+      ? `\n\nOutput canvas requirement: generate the final image as ${outputOptions.aspectRatio} with pixel size ${outputOptions.size || 'the requested high-resolution canvas'}. Return an actual high-resolution image at this size, not a low-resolution preview. Preserve this aspect ratio exactly.`
       : '';
 
     const response = await this.fetchWithTimeout(this.chatEndpointForConfig(runtimeConfig), {
@@ -842,6 +874,8 @@ Return this JSON structure in Simplified Chinese:
       },
       body: JSON.stringify({
         model: runtimeConfig.model,
+        ...(outputOptions?.size ? { size: outputOptions.size } : {}),
+        ...(outputOptions?.aspectRatio ? { aspect_ratio: outputOptions.aspectRatio } : {}),
         messages: [
           {
             role: 'user',

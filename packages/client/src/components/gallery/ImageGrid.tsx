@@ -85,12 +85,12 @@ function ImageCells({
           key={image.id}
           type="button"
           onClick={() => onClick(image)}
-          className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-slate-100 bg-slate-50 transition-all hover:border-blue-300 hover:shadow-md"
+          className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-slate-100 bg-slate-50 transition-colors hover:border-blue-300 [content-visibility:auto] [contain-intrinsic-size:160px_220px]"
         >
           <img
             src={imageAssetUrl(image, 'thumb')}
             alt={image.originalName || 'image'}
-            className="h-full w-full object-cover transition-transform group-hover:scale-105"
+            className="h-full w-full object-cover"
             loading="lazy"
             decoding="async"
           />

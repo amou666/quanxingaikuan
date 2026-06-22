@@ -107,6 +107,7 @@ export class AuthService implements OnModuleInit {
       username: user.username,
       nickname: user.nickname,
       role: user.role,
+      businessDomain: user.businessDomain || 'fashion',
       status: user.status,
       pointsBalance: user.pointsBalance,
       frozenPoints: user.frozenPoints,
@@ -153,13 +154,16 @@ export class AuthService implements OnModuleInit {
     return this.signUser(user);
   }
 
-  async register(account: string, password: string, nickname?: string) {
+  async register(account: string, password: string, nickname?: string, businessDomain = 'fashion') {
     const normalized = this.normalizeAccount(account);
     if (!/^[a-z0-9_@.\-]{4,32}$/.test(normalized)) {
       throw new BadRequestException('账号需为 4-32 位，可使用字母、数字、下划线、手机号或邮箱');
     }
     if (!password || password.length < 6 || password.length > 64) {
       throw new BadRequestException('密码需为 6-64 位');
+    }
+    if (!['fashion', 'jewelry'].includes(businessDomain)) {
+      throw new BadRequestException('业务类型不正确');
     }
 
     const existing = await this.prisma.user.findFirst({
@@ -182,6 +186,7 @@ export class AuthService implements OnModuleInit {
           username: normalized,
           phone: this.isPhone(normalized) ? normalized : null,
           passwordHash: await this.hashPassword(password),
+          businessDomain,
           nickname: nickname?.trim() || `User_${normalized.slice(-4)}`,
           pointsBalance: newPoints,
         },

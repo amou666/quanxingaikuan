@@ -5,6 +5,7 @@ const EXTRACTABLE_2X2_FEATURES = new Set([
   'change_material',
   'fusion',
   'series',
+  'try_on',
 ]);
 
 export function canExtractSingleFromFeature(feature?: string | null) {

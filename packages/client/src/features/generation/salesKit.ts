@@ -2,13 +2,6 @@ import type { AnalysisResult } from '@fashionai/shared';
 import { CATEGORY_OPTIONS, FEATURE_CONFIGS } from '@fashionai/shared/src/constants';
 import { loadImage } from '../../utils/image';
 
-export const bossPlanItems = [
-  { name: '基础走量款', channel: '批发 / 档口 / 电商', difficulty: '低', priority: '优先打样' },
-  { name: '直播吸睛款', channel: '直播间 / 短视频', difficulty: '中', priority: '重点测试' },
-  { name: '高级质感款', channel: '高客单 / 精品店', difficulty: '中', priority: '看面料打样' },
-  { name: '差异卖点款', channel: '上新引流 / 小批量', difficulty: '中高', priority: '谨慎小单' },
-];
-
 export type SalesKitOptions = {
   feature: string;
   category: string;
